@@ -45,7 +45,7 @@ namespace RayGene3D
     id<MTLLibrary> fragment_library{ nil };               // holds fragment_function, owned
     id<MTLFunction> vertex_function{ nil };               // owned
     id<MTLFunction> fragment_function{ nil };             // owned
-    id<MTLFunction> mesh_function{ nil };                 // mesh stage, from DXIL, owned
+    id<MTLFunction> mesh_function{ nil };                 // mesh stage, from SPIR-V -> MSL, owned
     id<MTLFunction> kernel_function{ nil };               // compute, owned
     id pipeline{ nil };                                   // id<MTLRenderPipelineState> or id<MTLComputePipelineState>, owned
     id<MTLDepthStencilState> depth_stencil_state{ nil };  // from DSState (graphic passes), owned
@@ -75,10 +75,6 @@ namespace RayGene3D
     {
       return batches.emplace_back(new MTLBatch(name, *this, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views));
     }
-
-  protected:
-    void BuildDXILLibrary(id<MTLDevice> mtl_device, const std::string& path, const std::string& file);
-    std::vector<std::pair<std::string, std::string>> defines_list() const;
 
   public:
     void Initialize() override;

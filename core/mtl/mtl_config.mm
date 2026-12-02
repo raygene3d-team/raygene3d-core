@@ -134,16 +134,16 @@ namespace RayGene3D
       const auto& attribute = ia_state.attributes[i];
       vd.attributes[i].format = get_vertex_format(attribute.format);
       vd.attributes[i].offset = attribute.offset;
-      vd.attributes[i].bufferIndex = attribute.slot;
+      vd.attributes[i].bufferIndex = MTL_VERTEX_BUFFER_BASE + attribute.slot;
     }
 
     for (const auto& attribute : ia_state.attributes)
     {
-      vd.layouts[attribute.slot].stride = attribute.stride;
-      vd.layouts[attribute.slot].stepFunction = attribute.instance
+      vd.layouts[MTL_VERTEX_BUFFER_BASE + attribute.slot].stride = attribute.stride;
+      vd.layouts[MTL_VERTEX_BUFFER_BASE + attribute.slot].stepFunction = attribute.instance
         ? MTLVertexStepFunctionPerInstance
         : MTLVertexStepFunctionPerVertex;
-      vd.layouts[attribute.slot].stepRate = 1;
+      vd.layouts[MTL_VERTEX_BUFFER_BASE + attribute.slot].stepRate = 1;
     }
 
     return vd;
@@ -224,7 +224,8 @@ namespace RayGene3D
     const char* stage_define = "";
     if (strcmp(target, "comp") == 0) { entry = is_glsl ? "main" : "cs_main"; profile = "cs_6_0"; stage_define = "COMP"; } else
     if (strcmp(target, "vert") == 0) { entry = is_glsl ? "main" : "vs_main"; profile = "vs_6_0"; stage_define = "VERT"; } else
-    if (strcmp(target, "frag") == 0) { entry = is_glsl ? "main" : "ps_main"; profile = "ps_6_0"; stage_define = "FRAG"; }
+    if (strcmp(target, "frag") == 0) { entry = is_glsl ? "main" : "ps_main"; profile = "ps_6_0"; stage_define = "FRAG"; } else
+    if (strcmp(target, "mesh") == 0) { entry = is_glsl ? "main" : "mesh_main"; profile = "ms_6_5"; stage_define = "MESH"; }
 
 #if RAYGENE_MSL_LEGACY_SHADERC
     // Previous approach: shaderc (glslang) compiles both HLSL and GLSL to SPIR-V.
@@ -243,6 +244,7 @@ namespace RayGene3D
       if (strcmp(target, "comp") == 0) kind = shaderc_compute_shader;
       else if (strcmp(target, "vert") == 0) kind = shaderc_vertex_shader;
       else if (strcmp(target, "frag") == 0) kind = shaderc_fragment_shader;
+      else if (strcmp(target, "mesh") == 0) kind = shaderc_mesh_shader;
 
       for (const auto& define : defines) options.AddMacroDefinition(define.first, define.second);
 
@@ -288,11 +290,14 @@ namespace RayGene3D
     // regardless of the HLSL (vs_main/ps_main/cs_main) or GLSL (main) source name.
     const auto model = strcmp(target, "comp") == 0 ? spv::ExecutionModelGLCompute
       : strcmp(target, "vert") == 0 ? spv::ExecutionModelVertex
+      : strcmp(target, "mesh") == 0 ? spv::ExecutionModelMeshEXT
       : spv::ExecutionModelFragment;
     msl.rename_entry_point(entry, "main0", model);
 
+    // Mesh shaders require Metal 3.0 (verified: spirv-cross --msl-version 30000 + metal -std=metal3.1).
+    const bool is_mesh = strcmp(target, "mesh") == 0;
     spirv_cross::CompilerMSL::Options msl_options;
-    msl_options.set_msl_version(2, 3);
+    msl_options.set_msl_version(is_mesh ? 3 : 2, is_mesh ? 0 : 3);
     msl_options.platform = spirv_cross::CompilerMSL::Options::Platform::macOS;
     msl_options.enable_decoration_binding = true;
     msl_options.pad_fragment_output_components = true;
@@ -309,8 +314,8 @@ namespace RayGene3D
 
     const auto& path = device->GetPath();
 
-    // Metal has no tessellation, geometry, mesh/task, or ray tracing stages in this backend;
-    // those compilation flags are ignored (the pass falls back to VS/PS or CS only).
+    // Metal has no tessellation, geometry, task, or ray tracing stages in this backend; those flags are ignored.
+    // Mesh is supported as a mesh + fragment pipeline (HLSL -> SPIR-V -> MSL 3.0); ray tracing is not.
     const auto create_library = [&](const char* target, std::vector<uint32_t>& spirv) -> id<MTLLibrary>
     {
       const auto msl = CompileMSL(name.c_str(), source, path, file, target, defines, spirv);
@@ -350,18 +355,23 @@ namespace RayGene3D
       BLAST_ASSERT(pipeline != nil);
     }
 
-    if ((compilation & COMPILATION_VERT) && (compilation & COMPILATION_FRAG) && pass->GetType() == Pass::TYPE_GRAPHIC)
+    // Vertex-only graphic configs (e.g. depth-only shadow maps) are valid; the fragment stage is optional.
+    if ((compilation & COMPILATION_VERT) && pass->GetType() == Pass::TYPE_GRAPHIC)
     {
       std::vector<uint32_t> vert_spirv;
       std::vector<uint32_t> frag_spirv;
       // create_library returns +1; the members take ownership.
       library = create_library("vert", vert_spirv);
-      fragment_library = create_library("frag", frag_spirv);
-
       // newFunctionWithName returns +1; the members take ownership.
       vertex_function = [library newFunctionWithName:@"main0"];
-      fragment_function = [fragment_library newFunctionWithName:@"main0"];
-      BLAST_ASSERT(vertex_function != nil && fragment_function != nil);
+      BLAST_ASSERT(vertex_function != nil);
+
+      if (compilation & COMPILATION_FRAG)
+      {
+        fragment_library = create_library("frag", frag_spirv);
+        fragment_function = [fragment_library newFunctionWithName:@"main0"];
+        BLAST_ASSERT(fragment_function != nil);
+      }
 
       // alloc/init returns +1; released manually once the pipeline is created.
       MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
@@ -440,90 +450,75 @@ namespace RayGene3D
       [ds_desc release];
     }
 
-    // Mesh and ray tracing stages: SPIRV-Cross cannot translate them, so they go HLSL -> DXIL -> metallib.
-    if (compilation & (COMPILATION_MESH | COMPILATION_RGEN))
+    // Mesh stage: HLSL -> SPIR-V (DXC) -> MSL 3.0 (SPIRV-Cross) -> MTLLibrary, paired with the fragment stage in a mesh pipeline.
+    if ((compilation & COMPILATION_MESH) && (compilation & COMPILATION_FRAG) && pass->GetType() == Pass::TYPE_GRAPHIC)
     {
-      BuildDXILLibrary(mtl_device, path, file);
-    }
-  }
+      std::vector<uint32_t> mesh_spirv;
+      std::vector<uint32_t> frag_spirv;
+      // create_library returns +1; the members take ownership.
+      library = create_library("mesh", mesh_spirv);
+      fragment_library = create_library("frag", frag_spirv);
 
-  std::vector<std::pair<std::string, std::string>> MTLConfig::defines_list() const
-  {
-    return std::vector<std::pair<std::string, std::string>>(defines.begin(), defines.end());
-  }
+      // Threadgroup size of the mesh stage, from its [numthreads] (LocalSize), as the compute path does.
+      spirv_cross::CompilerMSL reflect(mesh_spirv.data(), mesh_spirv.size());
+      threads_per_group = {
+        reflect.get_execution_mode_argument(spv::ExecutionModeLocalSize, 0),
+        reflect.get_execution_mode_argument(spv::ExecutionModeLocalSize, 1),
+        reflect.get_execution_mode_argument(spv::ExecutionModeLocalSize, 2) };
 
-  void MTLConfig::BuildDXILLibrary(id<MTLDevice> mtl_device, const std::string& path, const std::string& file)
-  {
+      // newFunctionWithName returns +1; the members take ownership.
+      mesh_function = [library newFunctionWithName:@"main0"];
+      fragment_function = [fragment_library newFunctionWithName:@"main0"];
+      BLAST_ASSERT(mesh_function != nil && fragment_function != nil);
 
-    // File-path configs leave `source` empty; load it here, as CompileMSL's callers do for shaderc.
-    if (source.empty())
-    {
-      std::fstream fs;
-      fs.open(path + file, std::fstream::in);
-      std::stringstream ss;
-      ss << fs.rdbuf();
-      fs.close();
-      source = ss.str();
-    }
+      // alloc/init returns +1; released manually once the pipeline is created.
+      MTLMeshRenderPipelineDescriptor* desc = [[MTLMeshRenderPipelineDescriptor alloc] init];
+      desc.meshFunction = mesh_function;
+      desc.fragmentFunction = fragment_function;
 
-    // The DXIL path only accepts HLSL; a GLSL source would be rejected by dxc with a confusing error.
-    BLAST_ASSERT(source.find("#version 460") == source.npos);
-
-    // Compile one HLSL entry point to DXIL, convert it to a metallib, and load it with newLibraryWithData.
-    const auto build = [&](const char* entry, const char* profile, const MTLDXILRayTracingLayout* layout) -> id<MTLLibrary>
-    {
-      std::string error;
-      const auto dxil = MTLCompileHLSLToDXIL(source, path, entry, profile, defines_list(), error);
-      if (dxil.empty())
+      MTLRenderPassDescriptor* pass_descriptor = (MTLRenderPassDescriptor*)pass->GetRenderPassDescriptor();
+      for (NSUInteger i = 0; i < 8; ++i)
       {
-        BLAST_LOG("%s", error.c_str());
-        BLAST_ASSERT(false);
-        return nil;
+        id<MTLTexture> target = pass_descriptor.colorAttachments[i].texture;
+        if (target == nil) break;
+        desc.colorAttachments[i].pixelFormat = target.pixelFormat;
+      }
+      if (pass_descriptor.depthAttachment.texture != nil)
+      {
+        desc.depthAttachmentPixelFormat = pass_descriptor.depthAttachment.texture.pixelFormat;
       }
 
-      // Empty entry selects the whole library (lib_6_3); a named entry converts only that function.
-      const std::string metal_entry = (strlen(entry) > 0) ? std::string(entry) : std::string();
-      const auto metallib = MTLConvertDXILToMetalLib(dxil, metal_entry, layout, error);
-      if (metallib.empty())
+      for (size_t i = 0; i < std::min(om_state.target_blends.size(), size_t(8u)); ++i)
       {
-        BLAST_LOG("%s", error.c_str());
-        BLAST_ASSERT(false);
-        return nil;
+        const auto& blend = om_state.target_blends[i];
+        MTLRenderPipelineColorAttachmentDescriptor* attachment = desc.colorAttachments[i];
+        attachment.blendingEnabled = blend.blend_enabled ? YES : NO;
+        attachment.sourceRGBBlendFactor = get_blend_factor(blend.src_color);
+        attachment.destinationRGBBlendFactor = get_blend_factor(blend.dst_color);
+        attachment.rgbBlendOperation = get_blend_operation(blend.blend_color);
+        attachment.sourceAlphaBlendFactor = get_blend_factor(blend.src_alpha);
+        attachment.destinationAlphaBlendFactor = get_blend_factor(blend.dst_alpha);
+        attachment.alphaBlendOperation = get_blend_operation(blend.blend_alpha);
+        attachment.writeMask = get_color_write_mask(blend.write_mask);
       }
+      desc.alphaToCoverageEnabled = om_state.atc_enabled ? YES : NO;
 
-      dispatch_data_t data = dispatch_data_create(metallib.data(), metallib.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-      NSError* load_error = nil;
-      id<MTLLibrary> lib = [mtl_device newLibraryWithData:data error:&load_error];
-      if (lib == nil)
+      // newRenderPipelineStateWithMeshDescriptor returns +1; the member takes ownership.
+      NSError* pipeline_error = nil;
+      pipeline = [mtl_device newRenderPipelineStateWithMeshDescriptor:desc options:MTLPipelineOptionNone reflection:nil error:&pipeline_error];
+      if (pipeline == nil)
       {
-        BLAST_LOG("%s", [[load_error localizedDescription] UTF8String]);
-        BLAST_ASSERT(false);
+        BLAST_LOG("MTL mesh pipeline failed (%s): %s", name.c_str(), [[pipeline_error localizedDescription] UTF8String]);
       }
-      return lib;
-    };
+      BLAST_ASSERT(pipeline != nil);
+      [desc release];
 
-    // A mesh config is one mesh stage plus an optional pixel stage; each stage gets its own library.
-    if (compilation & COMPILATION_MESH)
-    {
-      // build returns +1; the members take ownership.
-      library = build("mesh_main", "ms_6_5", nullptr);
-      BLAST_ASSERT(library != nil);
-      mesh_function = [library newFunctionWithName:@"mesh_main"];
-    }
-
-    if ((compilation & COMPILATION_FRAG) && (compilation & COMPILATION_MESH))
-    {
-      fragment_library = build("ps_main", "ps_6_5", nullptr);
-      BLAST_ASSERT(fragment_library != nil);
-      fragment_function = [fragment_library newFunctionWithName:@"ps_main"];
-    }
-
-    // Ray tracing library: lib_6_3 compiles every [shader] entry, so no single entry point is selected.
-    if (compilation & COMPILATION_RGEN)
-    {
-      const MTLDXILRayTracingLayout layout{ 3, 4, 1 };
-      library = build("", "lib_6_3", &layout);
-      BLAST_ASSERT(library != nil);
+      MTLDepthStencilDescriptor* ds_desc = [[MTLDepthStencilDescriptor alloc] init];
+      ds_desc.depthCompareFunction = ds_state.depth_enabled ? get_compare_function(ds_state.depth_comparison) : MTLCompareFunctionAlways;
+      ds_desc.depthWriteEnabled = ds_state.depth_enabled && ds_state.depth_write;
+      depth_stencil_state = [mtl_device newDepthStencilStateWithDescriptor:ds_desc];
+      BLAST_ASSERT(depth_stencil_state != nil);
+      [ds_desc release];
     }
   }
 

@@ -35,24 +35,6 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  // Register counts used to build the root signature for ray tracing libraries.
-  // Registers are contiguous from 0: CBV b0..b(cbv-1), SRV t0..t(srv-1), UAV u0..u(uav-1).
-  struct MTLDXILRayTracingLayout
-  {
-    uint32_t cbv_count{ 0 };
-    uint32_t srv_count{ 0 };
-    uint32_t uav_count{ 0 };
-  };
-
-  // HLSL -> DXIL via dxcompiler (in-process). Returns an empty vector on failure and writes the reason to 'error'.
-  //   profile: e.g. "ms_6_5", "ps_6_5", "lib_6_3".
-  std::vector<uint8_t> MTLCompileHLSLToDXIL(const std::string& source,
-    const std::string& include_dir,
-    const std::string& entry,
-    const std::string& profile,
-    const std::vector<std::pair<std::string, std::string>>& defines,
-    std::string& error);
-
   // HLSL -> SPIR-V via dxcompiler (-spirv, in-process). Returns an empty vector on failure and writes the reason to 'error'.
   //   profile: e.g. "vs_6_0", "ps_6_0", "cs_6_0".
   //   entry: HLSL entry point name, e.g. "vs_main".
@@ -61,13 +43,5 @@ namespace RayGene3D
     const std::string& entry,
     const std::string& profile,
     const std::vector<std::pair<std::string, std::string>>& defines,
-    std::string& error);
-
-  // DXIL -> metallib bytes via libmetalirconverter. Returns an empty vector on failure and writes the reason to 'error'.
-  //   layout: required for ray tracing libraries (lib_*), ignored when nullptr.
-  //   entry: function to convert; empty for a single-entry shader.
-  std::vector<uint8_t> MTLConvertDXILToMetalLib(const std::vector<uint8_t>& dxil,
-    const std::string& entry,
-    const MTLDXILRayTracingLayout* layout,
     std::string& error);
 }

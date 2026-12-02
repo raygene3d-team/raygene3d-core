@@ -36,6 +36,11 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
+  // Metal shares one buffer index table between vertex-array slots and shader resources.
+  // Vertex-array slots are offset by this base so they never collide with the shader
+  // buffers bound at indices 0..N (for example the shadow constant buffer at buffer(0)).
+  inline constexpr uint32_t MTL_VERTEX_BUFFER_BASE = 16u;
+
   class MTLBatch : public Batch
   {
   protected:

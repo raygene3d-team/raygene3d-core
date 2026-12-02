@@ -302,6 +302,19 @@ namespace RayGene3D
       [mtl_command_buffer presentDrawable:drawable];
     }
 
+    // Log command buffer failures (GPU errors, timeouts, invalid commands) so a stalled frame reports its cause.
+    const auto frame_number = frame_index;
+    [mtl_command_buffer addCompletedHandler:^(id<MTLCommandBuffer> finished)
+    {
+      if (finished.status == MTLCommandBufferStatusError)
+      {
+        BLAST_LOG("MTL command buffer error frame %llu: %s", (unsigned long long)frame_number,
+          [[finished.error localizedDescription] UTF8String]);
+      }
+      BLAST_LOG("MTL frame %llu status=%d gpu=%.3f ms", (unsigned long long)frame_number,
+        int(finished.status), (finished.GPUEndTime - finished.GPUStartTime) * 1000.0);
+    }];
+
     [mtl_command_buffer commit];
     if ([MTLCaptureManager sharedCaptureManager].isCapturing)
     {

@@ -176,7 +176,74 @@ namespace RayGene3D
       }
     };
 
-    if (pass->GetType() == Pass::TYPE_GRAPHIC)
+    // Mesh pipeline: the mesh stage replaces the vertex stage, so resources bind as mesh + fragment
+    // buffers and the draw is a threadgroup grid (one meshlet group per threadgroup).
+    if (pass->GetType() == Pass::TYPE_GRAPHIC && config->GetMSFunction() != nil)
+    {
+      id<MTLRenderCommandEncoder> render = encoder;
+      [render setRenderPipelineState:pipeline];
+
+      const auto& rc_state = config->GetRCState();
+      [render setTriangleFillMode:(rc_state.fill_mode == Config::FILL_LINE ? MTLTriangleFillModeLines : MTLTriangleFillModeFill)];
+      switch (rc_state.cull_mode)
+      {
+      case Config::CULL_FRONT: [render setCullMode:MTLCullModeFront]; break;
+      case Config::CULL_BACK: [render setCullMode:MTLCullModeBack]; break;
+      default: [render setCullMode:MTLCullModeNone]; break;
+      }
+      [render setFrontFacingWinding:MTLWindingClockwise];
+      [render setDepthStencilState:config->GetDepthStencilState()];
+
+      for (uint32_t i = 0; i < uint32_t(sampler_states.size()); ++i)
+      {
+        [render setMeshSamplerState:sampler_states[i] atIndex:i];
+        [render setFragmentSamplerState:sampler_states[i] atIndex:i];
+      }
+
+      // Buffers used by the mesh stage must also be bound on the mesh stage (bind_resource covers vertex/fragment only).
+      const auto bind_mesh = [&](const std::shared_ptr<View>& view, uint32_t index, uint32_t extra_offset)
+      {
+        bind_resource(view, index, extra_offset, render, nil);
+        if (!view) return;
+        auto resource = reinterpret_cast<MTLResource*>(&view->GetResource());
+        if (resource->GetType() == Resource::TYPE_BUFFER && resource->GetNative())
+        {
+          const auto offset = view->GetLevelsOrLength().offset + extra_offset;
+          [render setMeshBuffer:resource->GetNative() offset:offset atIndex:index];
+        }
+      };
+      const auto bind_mesh_views = [&](const std::shared_ptr<View>* views, size_t count, uint32_t& index)
+      {
+        for (size_t i = 0; i < count; ++i, ++index)
+        {
+          bind_mesh(views[i], index, 0u);
+        }
+      };
+
+      for (const auto& entity : entities)
+      {
+        uint32_t index = uint32_t(sampler_states.size());
+        bind_mesh_views(ub_views.data(), ub_views.size(), index);
+        for (size_t i = 0; i < sb_views.size(); ++i, ++index)
+        {
+          const auto sb_offset = (entity.sb_offset && i < 4) ? entity.sb_offset.value()[i] : 0u;
+          bind_mesh(sb_views[i], index, sb_offset);
+        }
+        bind_mesh_views(rb_views.data(), rb_views.size(), index);
+        bind_mesh_views(ri_views.data(), ri_views.size(), index);
+        bind_mesh_views(wb_views.data(), wb_views.size(), index);
+        bind_mesh_views(wi_views.data(), wi_views.size(), index);
+
+        // Meshlet groups: ins_or_grid_x holds the meshlet count, one threadgroup per meshlet.
+        const auto mlet_count = entity.ins_or_grid_x.length;
+        const auto threads_per_mesh = MTLSizeMake(config->GetThreadsPerGroup()[0], 1, 1);
+        const auto threads_per_object = MTLSizeMake(1, 1, 1);
+        [render drawMeshThreadgroups:MTLSizeMake(mlet_count, 1, 1)
+          threadsPerObjectThreadgroup:threads_per_object
+           threadsPerMeshThreadgroup:threads_per_mesh];
+      }
+    }
+    else if (pass->GetType() == Pass::TYPE_GRAPHIC)
     {
       id<MTLRenderCommandEncoder> render = encoder;
       [render setRenderPipelineState:pipeline];
@@ -193,6 +260,13 @@ namespace RayGene3D
       // Front face is clockwise, matching VK_FRONT_FACE_CLOCKWISE and D3D12 FrontCounterClockwise = false.
       [render setFrontFacingWinding:MTLWindingClockwise];
       [render setDepthStencilState:config->GetDepthStencilState()];
+
+      // Viewport from the config, as the Vulkan backend applies it (vlk_config.cpp viewport_state).
+      if (!rc_state.viewports.empty())
+      {
+        const auto& vp = rc_state.viewports[0];
+        [render setViewport:(MTLViewport){ vp.origin_x, vp.origin_y, vp.extent_x, vp.extent_y, vp.min_z, vp.max_z }];
+      }
 
       for (uint32_t i = 0; i < uint32_t(sampler_states.size()); ++i)
       {
@@ -220,7 +294,7 @@ namespace RayGene3D
           const auto& va_view = entity.va_views[i];
           if (!va_view) continue;
           auto resource = reinterpret_cast<MTLResource*>(&va_view->GetResource());
-          [render setVertexBuffer:resource->GetNative() offset:va_view->GetLevelsOrLength().offset atIndex:i];
+          [render setVertexBuffer:resource->GetNative() offset:va_view->GetLevelsOrLength().offset atIndex:MTL_VERTEX_BUFFER_BASE + i];
         }
 
         const auto ins_count = entity.ins_or_grid_x.length;
