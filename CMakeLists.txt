@@ -130,7 +130,7 @@ if(APPLE)
   target_include_directories(${NAME}-core PRIVATE
     ${Vulkan_INCLUDE_DIR}
   )
-  # SPIRV-Cross and DXC archives are linked directly from /usr/local/lib (not found via find_package).
+  # SPIRV-Cross archives are linked directly from /usr/local/lib (not found via find_package); DXC comes from the Vulkan SDK.
   # Order matters for static libraries: msl -> glsl -> core, hlsl and cpp -> glsl.
   target_link_libraries(${NAME}-core PRIVATE
     /usr/local/lib/libspirv-cross-msl.a
@@ -138,9 +138,19 @@ if(APPLE)
     /usr/local/lib/libspirv-cross-hlsl.a
     /usr/local/lib/libspirv-cross-cpp.a
     /usr/local/lib/libspirv-cross-core.a
-    /usr/local/lib/libdxcompiler.dylib
+    $ENV{VULKAN_SDK}/lib/libdxcompiler.dylib
     "$<LINK_LIBRARY:FRAMEWORK,Metal>"
     "$<LINK_LIBRARY:FRAMEWORK,QuartzCore>"
     "$<LINK_LIBRARY:FRAMEWORK,Foundation>"
+  )
+endif()
+
+# Linux: vlk_config.cpp calls DxcCreateInstance (dxcompiler), which is shipped in the Vulkan SDK.
+if(NOT WIN32 AND NOT APPLE)
+  target_include_directories(${NAME}-core PRIVATE
+    ${Vulkan_INCLUDE_DIR}
+  )
+  target_link_libraries(${NAME}-core PRIVATE
+    $ENV{VULKAN_SDK}/lib/libdxcompiler.so
   )
 endif()
