@@ -1,5 +1,5 @@
 # Vulkan SDK (Vulkan, shaderc): located by find_package.
-find_package(Vulkan REQUIRED COMPONENTS shaderc_combined)
+find_package(Vulkan REQUIRED COMPONENTS shaderc_combined dxc)
 
 set(NAME raygene3d)
 
@@ -119,17 +119,19 @@ target_include_directories(${NAME}-core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../3rdparty
 )
 
+target_include_directories(${NAME}-core PRIVATE
+  ${Vulkan_INCLUDE_DIR}
+)
+
 target_link_libraries(${NAME}-core PUBLIC
   Vulkan::Vulkan
+  Vulkan::shaderc_combined
+  Vulkan::dxc_lib
 )
 
 
 # Metal backend (Apple only): Objective-C++ (.mm) sources and SPIRV-Cross MSL translation.
 if(APPLE)
-  # spirv_cross/... and dxc/... headers come from the Vulkan SDK include directory.
-  target_include_directories(${NAME}-core PRIVATE
-    ${Vulkan_INCLUDE_DIR}
-  )
   # SPIRV-Cross archives are linked directly from /usr/local/lib (not found via find_package); DXC comes from the Vulkan SDK.
   # Order matters for static libraries: msl -> glsl -> core, hlsl and cpp -> glsl.
   target_link_libraries(${NAME}-core PRIVATE
@@ -147,9 +149,6 @@ endif()
 
 # Linux: vlk_config.cpp calls DxcCreateInstance (dxcompiler), which is shipped in the Vulkan SDK.
 if(NOT WIN32 AND NOT APPLE)
-  target_include_directories(${NAME}-core PRIVATE
-    ${Vulkan_INCLUDE_DIR}
-  )
   target_link_libraries(${NAME}-core PRIVATE
     $ENV{VULKAN_SDK}/lib/libdxcompiler.so
   )
