@@ -55,7 +55,7 @@ namespace RayGene3D
     VkPhysicalDeviceMemoryProperties memory{};
     
     bool ray_tracing_supported{ false };
-  bool ray_query_supported{ false };
+    bool ray_query_supported{ false };
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR ray_tracing_properties{};
 
     bool mesh_shader_supported{ false };
@@ -79,6 +79,7 @@ namespace RayGene3D
     VkFence fence{ nullptr };
 
     VkDebugUtilsMessengerEXT messenger{ nullptr };
+    PFN_vkSetDebugUtilsObjectNameEXT vkSetDebugUtilsObjectNameEXT{ nullptr };
 
     VkBuffer staging_buffer{ nullptr };
     VkDeviceMemory staging_memory{ nullptr };
@@ -162,8 +163,9 @@ namespace RayGene3D
   public:
     uint32_t GetMemoryIndex(VkMemoryPropertyFlags flags, uint32_t bits) const;
     VkDeviceAddress GetAddress(VkBuffer buffer) const;
-    VkBuffer CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBufferCreateFlags flags = 0) const;
-    VkImage CreateImage(VkImageType type, VkFormat format, VkExtent3D extent, 
+    VkBuffer CreateBuffer(const char* name, VkDeviceSize size, VkBufferUsageFlags usage, 
+      VkBufferCreateFlags flags = 0) const;
+    VkImage CreateImage(const char* name, VkImageType type, VkFormat format, VkExtent3D extent,
       uint32_t mipmaps, uint32_t layers, VkImageUsageFlags usage, VkImageCreateFlags flags = 0) const;
     VkMemoryRequirements GetRequirements(VkBuffer buffer) const;
     VkMemoryRequirements GetRequirements(VkImage image) const;

@@ -45,7 +45,7 @@ namespace RayGene3D
 
     switch (type)
     {
-      case TYPE_UNKNOWN: break;
+    case TYPE_UNKNOWN: break;
     case TYPE_BUFFER:
     {
       const auto get_bind = [this]()
@@ -66,7 +66,7 @@ namespace RayGene3D
         const auto addressable = hint & HINT_ADDRESS_BUFFER && device->GetRayTracingSupported();
         const auto size = levels_or_length * layers_or_stride;
         const auto usage = get_bind() | (addressable ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
-        const auto buffer = device->CreateBuffer(size, usage);
+        const auto buffer = device->CreateBuffer(name.c_str(), size, usage);
         const auto requirements = device->GetRequirements(buffer);
         const auto flags = get_flags();
         const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
@@ -164,6 +164,7 @@ namespace RayGene3D
         vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &command_buffer);
 
       }
+
       break;
     }
     case TYPE_TEX1D:
@@ -289,7 +290,7 @@ namespace RayGene3D
         const auto layers = layers_or_stride;
         const auto usage = get_bind();
         const auto flags = get_flags();
-        const auto image = device->CreateImage(type, format, extent, levels, layers, usage, flags);
+        const auto image = device->CreateImage(name.c_str(),type, format, extent, levels, layers, usage, flags);
         const auto requirements = device->GetRequirements(image);
         const auto property = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
         const auto index = device->GetMemoryIndex(property, requirements.memoryTypeBits);

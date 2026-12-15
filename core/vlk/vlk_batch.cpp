@@ -226,7 +226,7 @@ namespace RayGene3D
           {
             const auto size = sizes_info.accelerationStructureSize;
             const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
-            const auto buffer = device->CreateBuffer(size, usage);
+            const auto buffer = device->CreateBuffer((std::string("raytracing_blas_buffer_") + std::to_string(i)).c_str(), size, usage);
             const auto requirements = device->GetRequirements(buffer);
             const auto flags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
             const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
@@ -283,7 +283,7 @@ namespace RayGene3D
         {
           const auto size = instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
           const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-          const auto buffer = device->CreateBuffer(size, usage);
+          const auto buffer = device->CreateBuffer("raytracing_instance_buffer", size, usage);
           const auto requirements = device->GetRequirements(buffer);
           const auto flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
           const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
@@ -335,7 +335,7 @@ namespace RayGene3D
         {
           const auto size = sizes_info.accelerationStructureSize;
           const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
-          const auto buffer = device->CreateBuffer(size, usage);
+          const auto buffer = device->CreateBuffer("raytracing_tlas_buffer", size, usage);
           const auto requirements = device->GetRequirements(buffer);
           const auto flags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
           const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
@@ -819,7 +819,7 @@ namespace RayGene3D
       {
         const auto size = config->GetGroupCount() * binding_align;
         const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR;
-        const auto buffer = device->CreateBuffer(size, usage);
+        const auto buffer = device->CreateBuffer("raytracing_table_buffer", size, usage);
         const auto requirements = device->GetRequirements(buffer);
         const auto property = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         const auto index = device->GetMemoryIndex(property, requirements.memoryTypeBits);

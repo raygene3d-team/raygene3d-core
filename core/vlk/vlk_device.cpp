@@ -146,6 +146,8 @@ namespace RayGene3D
 
     auto vkCreateDebugUtilsMessengerEXT = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
     BLAST_ASSERT(VK_SUCCESS == vkCreateDebugUtilsMessengerEXT(instance, &createInfo, nullptr, &messenger));
+
+    vkSetDebugUtilsObjectNameEXT = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectNameEXT");
   }
 
 
@@ -656,7 +658,7 @@ namespace RayGene3D
   {
     const auto size = staging_size;
     const auto usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    const auto buffer = CreateBuffer(size, usage);
+    const auto buffer = CreateBuffer("device_staging_buffer", size, usage);
     const auto requirements = GetRequirements(buffer);
     const auto property = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     const auto index = GetMemoryIndex(property, requirements.memoryTypeBits);
@@ -691,7 +693,7 @@ namespace RayGene3D
 
     const auto size = scratch_size;
     const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    const auto buffer = CreateBuffer(size, usage);
+    const auto buffer = CreateBuffer("device_scratch_buffer", size, usage);
     const auto requirements = GetRequirements(buffer);
     const auto property = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     const auto index = GetMemoryIndex(property, requirements.memoryTypeBits);
@@ -743,7 +745,7 @@ namespace RayGene3D
     return vkGetBufferDeviceAddress(device, &info);
   };
 
-  VkBuffer VLKDevice::CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBufferCreateFlags flags) const
+  VkBuffer VLKDevice::CreateBuffer(const char* name, VkDeviceSize size, VkBufferUsageFlags usage, VkBufferCreateFlags flags) const
   {
     VkBuffer buffer{ nullptr };
 
@@ -758,10 +760,18 @@ namespace RayGene3D
 
     BLAST_ASSERT(VK_SUCCESS == vkCreateBuffer(device, &info, nullptr, &buffer));
 
+    VkDebugUtilsObjectNameInfoEXT name_info{};
+    name_info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    name_info.objectType = VK_OBJECT_TYPE_BUFFER; // or VK_OBJECT_TYPE_IMAGE, VK_OBJECT_TYPE_IMAGE_VIEW, etc.
+    name_info.objectHandle = reinterpret_cast<uint64_t>(buffer);
+    name_info.pObjectName = name;
+
+    BLAST_ASSERT(VK_SUCCESS == vkSetDebugUtilsObjectNameEXT(device, &name_info));
+
     return buffer;
   };
 
-  VkImage VLKDevice::CreateImage(VkImageType type, VkFormat format, VkExtent3D extent,
+  VkImage VLKDevice::CreateImage(const char* name, VkImageType type, VkFormat format, VkExtent3D extent,
     uint32_t mipmaps, uint32_t layers, VkImageUsageFlags usage, VkImageCreateFlags flags) const
   {
     VkImage image{ nullptr };
@@ -782,6 +792,14 @@ namespace RayGene3D
     info.pQueueFamilyIndices    = nullptr;
     info.initialLayout          = VK_IMAGE_LAYOUT_UNDEFINED; //properties.empty() ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_PREINITIALIZED;
     BLAST_ASSERT(VK_SUCCESS == vkCreateImage(device, &info, nullptr, &image));
+
+    VkDebugUtilsObjectNameInfoEXT name_info{};
+    name_info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    name_info.objectType = VK_OBJECT_TYPE_IMAGE; //VK_OBJECT_TYPE_BUFFER, VK_OBJECT_TYPE_IMAGE_VIEW, etc.
+    name_info.objectHandle = reinterpret_cast<uint64_t>(image);
+    name_info.pObjectName = name;
+
+    BLAST_ASSERT(VK_SUCCESS == vkSetDebugUtilsObjectNameEXT(device, &name_info));
 
     return image;
   };
