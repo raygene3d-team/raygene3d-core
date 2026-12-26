@@ -41,12 +41,14 @@ namespace RayGene3D
   class MTLDevice : public Device
   {
   protected:
+    bool mesh_shader_supported{ false };
     id<MTLDevice> device{ nil };                // owned
     id<MTLCommandQueue> queue{ nil };           // owned
     id<MTLCommandBuffer> command_buffer{ nil }; // current frame, retained until the end of Use()
     void* layer{ nullptr };                     // CAMetalLayer* taken from window handle (borrowed)
 
   public:
+    bool GetMeshShaderSupported() const override { return mesh_shader_supported; }
     id<MTLDevice> GetDevice() const { return device; }
     id<MTLCommandQueue> GetQueue() const { return queue; }
     id<MTLCommandBuffer> GetCommandBuffer() const { return command_buffer; }

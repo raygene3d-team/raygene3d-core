@@ -49,8 +49,15 @@ namespace RayGene3D
     , rt_attachments(rt_attachments.first, rt_attachments.first + rt_attachments.second)
     , ds_attachments(ds_attachments.first, ds_attachments.first + ds_attachments.second)
   {
+    const auto retain = [this](const auto& attachments) {
+      for (const auto& attachment : attachments)
+        if (attachment.view)
+          attachment_resources.push_back(attachment.view->GetResource().shared_from_this());
+    };
+    retain(this->rt_attachments);
+    retain(this->ds_attachments);
   }
-  
+
   Pass::~Pass()
   {
     for (const auto& attachment : rt_attachments) if(attachment.view) attachment.view->GetResource().DestroyView(attachment.view);

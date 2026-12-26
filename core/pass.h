@@ -65,6 +65,8 @@ namespace RayGene3D
     };
 
   protected:
+    // Views reference their resource by reference. Release these owners last.
+    std::vector<std::shared_ptr<Resource>> attachment_resources;
     std::vector<RTAttachment> rt_attachments;
     std::vector<DSAttachment> ds_attachments;
 

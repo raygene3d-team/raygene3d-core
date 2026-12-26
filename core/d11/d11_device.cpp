@@ -35,6 +35,9 @@ THE SOFTWARE.
 #pragma comment (lib, "dxgi.lib")
 #pragma comment (lib, "d3d11.lib")
 
+#include <d3d11sdklayers.h>
+#include "../d3d_debug.h"
+
 namespace RayGene3D
 {
   void D11Device::Initialize()
@@ -45,11 +48,11 @@ namespace RayGene3D
       return;
     }
 
-    IDXGIFactory* factory = nullptr;
-    BLAST_ASSERT(S_OK == CreateDXGIFactory(__uuidof(IDXGIFactory), (void**)(&factory)));
+    Microsoft::WRL::ComPtr<IDXGIFactory> factory;
+    BLAST_ASSERT(S_OK == CreateDXGIFactory(IID_PPV_ARGS(factory.GetAddressOf())));
 
-    IDXGIAdapter* adapter = nullptr;
-    BLAST_ASSERT(S_OK == factory->EnumAdapters(ordinal, &adapter));
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    BLAST_ASSERT(S_OK == factory->EnumAdapters(ordinal, adapter.GetAddressOf()));
 
     DXGI_ADAPTER_DESC adapter_desc;
     adapter->GetDesc(&adapter_desc);
@@ -62,7 +65,18 @@ namespace RayGene3D
     const D3D_FEATURE_LEVEL feature_level = D3D_FEATURE_LEVEL_11_1;
     const D3D_DRIVER_TYPE driver_type = D3D_DRIVER_TYPE_UNKNOWN;
 
-    BLAST_ASSERT(S_OK == D3D11CreateDevice(adapter, driver_type, nullptr, device_flags, &feature_level, 1, D3D11_SDK_VERSION, &device, nullptr, &context));
+    const auto create = [&](UINT flags) {
+      return D3D11CreateDevice(adapter.Get(), driver_type, nullptr, flags, &feature_level, 1,
+        D3D11_SDK_VERSION, &device, nullptr, &context);
+    };
+    auto result = create(device_flags);
+    if (debug && result == DXGI_ERROR_SDK_COMPONENT_MISSING)
+    {
+      BLAST_LOG("D3D debug layer unavailable, continuing without validation");
+      debug = false;
+      result = create(0);
+    }
+    BLAST_ASSERT(SUCCEEDED(result));
 
     ID3D11Device1* device1 = nullptr;
     ID3D11DeviceContext1* context1 = nullptr;
@@ -122,6 +136,23 @@ namespace RayGene3D
     //}
   }
 
+
+  bool D11Device::PrepareFrame(uint32_t width, uint32_t height)
+  {
+    if (!width || !height) return false;
+    if (width == extent_x && height == extent_y) return true;
+    context->ClearState();
+    backbuffer->Release();
+    backbuffer = nullptr;
+    context->Flush();
+    BLAST_ASSERT(S_OK == swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0));
+    BLAST_ASSERT(S_OK == swapchain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)));
+    DXGI_SWAP_CHAIN_DESC desc{};
+    BLAST_ASSERT(S_OK == swapchain->GetDesc(&desc));
+    extent_x = desc.BufferDesc.Width;
+    extent_y = desc.BufferDesc.Height;
+    return true;
+  }
 
   void D11Device::Use()
   {
@@ -185,23 +216,25 @@ namespace RayGene3D
 
     if (swapchain)
     {
-      swapchain->Present(0, 0);
+      const auto result = swapchain->Present(0, 0);
+      if (debug && device) LogD3DMessages<ID3D11InfoQueue, D3D11_MESSAGE>(device);
+      if (FAILED(result))
+      {
+        BLAST_LOG("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
+        throw std::runtime_error("DXGI presentation failed");
+      }
+      if (result == S_OK) ++presented_frames;
     }
   }
 
 
   void D11Device::Discard()
   {
-    //for (auto& pass : passes)
-    //{
-    //  if (pass) { pass->Discard(); }
-    //}
-
-    //for (auto& resource : resources)
-    //{
-    //  if (resource) { resource->Discard(); }
-    //}
-
+    if (context) context->ClearState();
+    passes.clear();
+    screen.reset();
+    resources.clear();
+    if (debug && device) LogD3DMessages<ID3D11InfoQueue, D3D11_MESSAGE>(device);
     if (backbuffer)
     {
       backbuffer->Release();

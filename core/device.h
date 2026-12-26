@@ -44,6 +44,7 @@ namespace RayGene3D
   protected:
     uint32_t ordinal{ 0 };
     bool debug{ false };
+    uint64_t presented_frames{ 0 };
 
   protected:
     std::string path;
@@ -65,7 +66,12 @@ namespace RayGene3D
     void SetOrdinal(uint32_t ordinal) { this->ordinal = ordinal; }
     uint32_t GetOrdinal() const { return ordinal; }
     void SetDebug(bool debug) { this->debug = debug; }
+    uint64_t GetPresentedFrames() const { return presented_frames; }
     bool GetDebug() const { return debug; }
+
+    // Report executable rendering paths, including backend implementation support.
+    virtual bool GetRayTracingSupported() const { return false; }
+    virtual bool GetMeshShaderSupported() const { return false; }
 
   public:
     void SetWindow(void* window) { this->window = window; }
@@ -78,6 +84,8 @@ namespace RayGene3D
     uint32_t GetExtentX() const { return extent_x; }
     void SetExtentY(uint32_t extent_y) { this->extent_y = extent_y; }
     uint32_t GetExtentY() const { return extent_y; }
+    // Backends with a resizable surface update their drawable extent before rendering.
+    virtual bool PrepareFrame(uint32_t, uint32_t) { return true; }
     void SetScreen(const std::shared_ptr<Resource>& screen) { this->screen = screen; }
     const std::shared_ptr<Resource>& GetScreen() const { return screen; }
 

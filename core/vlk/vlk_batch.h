@@ -45,6 +45,7 @@ namespace RayGene3D
 {
   class VLKBatch : public Batch
   {
+    bool discarded{ false };
   protected:
     VkDescriptorPool pool{ nullptr };
     VkPipelineLayout layout{ nullptr };

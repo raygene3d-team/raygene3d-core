@@ -32,13 +32,17 @@ THE SOFTWARE.
 // Umbrella header for the backend device factories. core.cpp includes only this file.
 // Each backend factory is declared in its own header and defined in its own translation
 // unit, so backend SDK headers (Vulkan, D3D, Metal) never reach core.cpp.
+#ifdef RAYGENE_ENABLE_VULKAN
 #include "vlk/vlk_factory.h"
+#endif
 
-#ifdef __APPLE__
+#ifdef RAYGENE_ENABLE_METAL
 #include "mtl/mtl_factory.h"
 #endif
 
-#ifdef _WIN32
+#ifdef RAYGENE_ENABLE_DX11
 #include "d11/d11_factory.h"
+#endif
+#ifdef RAYGENE_ENABLE_DX12
 #include "d12/d12_factory.h"
 #endif

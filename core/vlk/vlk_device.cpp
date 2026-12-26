@@ -28,56 +28,107 @@ THE SOFTWARE.
 
 
 #include "vlk_device.h"
+#include <stdexcept>
+#include "vlk_fault.h"
 
 namespace RayGene3D
 {
+  namespace
+  {
+    void CheckVulkan(VkResult result, const char* operation)
+    {
+      if (result != VK_SUCCESS)
+        throw std::runtime_error(std::string(operation) + " failed (VkResult " + std::to_string(result) + ")");
+    }
+
+    template<class T, class Query>
+    std::vector<T> EnumerateVulkan(const char* operation, Query query)
+    {
+      for (;;)
+      {
+        uint32_t count = 0;
+        CheckVulkan(query(&count, nullptr), operation);
+        if (!count) return {};
+        std::vector<T> items(count);
+        const auto result = query(&count, items.data());
+        if (result == VK_INCOMPLETE) continue;
+        CheckVulkan(result, operation);
+        items.resize(count);
+        return items;
+      }
+    }
+
+    bool HasExtension(const std::vector<VkExtensionProperties>& extensions, const char* name)
+    {
+      return std::any_of(extensions.begin(), extensions.end(),
+        [name](const auto& ext) { return std::strcmp(ext.extensionName, name) == 0; });
+    }
+  }
+
   void VLKDevice::CreateInstance()
   {
-    const auto extension_names = std::vector<const char*>
-    {
+    uint32_t version = VK_API_VERSION_1_0;
+    auto getVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+      vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
+    if (getVersion) CheckVulkan(getVersion(&version), "vkEnumerateInstanceVersion");
+    if (version < VK_API_VERSION_1_2)
+      throw std::runtime_error("RayGene3D requires a Vulkan 1.2 or newer loader");
+
+    const auto available = EnumerateVulkan<VkExtensionProperties>("vkEnumerateInstanceExtensionProperties",
+      [](uint32_t* count, VkExtensionProperties* data) {
+        return vkEnumerateInstanceExtensionProperties(nullptr, count, data);
+      });
+    std::vector<const char*> extensions = {
       VK_KHR_SURFACE_EXTENSION_NAME,
-      VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
-      VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME,
-    #ifdef __linux__
+#ifdef __linux__
       VK_KHR_XLIB_SURFACE_EXTENSION_NAME,
-    #elif _WIN32
+#elif defined(_WIN32)
       VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
-    #elif __APPLE__
+#elif defined(__APPLE__)
       VK_EXT_METAL_SURFACE_EXTENSION_NAME,
-    #endif
+#endif
     };
+    for (const auto* required : extensions)
+      if (!HasExtension(available, required))
+        throw std::runtime_error(std::string("Missing Vulkan instance extension: ") + required);
 
-    auto layer_names = std::vector<const char*>();
-    if (debug) layer_names.push_back("VK_LAYER_KHRONOS_validation");
+    const bool portability = HasExtension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+    if (portability) extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
 
-    auto property_count = uint32_t{ 0u };
-    BLAST_ASSERT(VK_SUCCESS == vkEnumerateInstanceLayerProperties(&property_count, nullptr));
-    auto property_array = std::vector<VkLayerProperties>(property_count);
-    BLAST_ASSERT(VK_SUCCESS == vkEnumerateInstanceLayerProperties(&property_count, property_array.data()));
+    std::vector<const char*> layers;
+    debug_utils_enabled = debug && HasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (debug)
+    {
+      const auto available_layers = EnumerateVulkan<VkLayerProperties>(
+        "vkEnumerateInstanceLayerProperties", vkEnumerateInstanceLayerProperties);
+      if (std::any_of(available_layers.begin(), available_layers.end(), [](const auto& layer) {
+        return std::strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0;
+      }))
+        layers.push_back("VK_LAYER_KHRONOS_validation");
+      else
+        BLAST_LOG("Vulkan validation layer unavailable, continuing without validation");
 
-    auto application_info = VkApplicationInfo{};
-    application_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    application_info.pApplicationName = "RayGene Demo";
-    application_info.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-    application_info.pEngineName = "RayGene3D Framework";
-    application_info.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-    application_info.apiVersion = VK_API_VERSION_1_2;
+      if (debug_utils_enabled) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+      else BLAST_LOG("VK_EXT_debug_utils unavailable, continuing without debug messages or labels");
+    }
 
-    auto create_info = VkInstanceCreateInfo{};
-    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    create_info.pApplicationInfo = &application_info;
-    create_info.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
-    create_info.enabledExtensionCount = uint32_t(extension_names.size());
-    create_info.ppEnabledExtensionNames = extension_names.data();
-    create_info.enabledLayerCount = uint32_t(layer_names.size());
-    create_info.ppEnabledLayerNames = layer_names.data();
+    VkApplicationInfo application{ VK_STRUCTURE_TYPE_APPLICATION_INFO };
+    application.pApplicationName = "RayGene Demo";
+    application.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+    application.pEngineName = "RayGene3D Framework";
+    application.engineVersion = VK_MAKE_VERSION(1, 0, 0);
+    application.apiVersion = VK_API_VERSION_1_2;
 
-    BLAST_ASSERT(VK_SUCCESS == vkCreateInstance(&create_info, nullptr, &instance));
-
-    auto extension_count = uint32_t{ 0u };
-    BLAST_ASSERT(VK_SUCCESS == vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, nullptr));
-    auto extension_array = std::vector<VkExtensionProperties>(extension_count);
-    BLAST_ASSERT(VK_SUCCESS == vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, extension_array.data()));
+    VkInstanceCreateInfo info{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
+    info.pApplicationInfo = &application;
+    if (portability) info.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    info.enabledExtensionCount = uint32_t(extensions.size());
+    info.ppEnabledExtensionNames = extensions.data();
+    info.enabledLayerCount = uint32_t(layers.size());
+    info.ppEnabledLayerNames = layers.data();
+    CheckVulkan(vkCreateInstance(&info, nullptr, &instance), "vkCreateInstance");
+    BLAST_LOG("Vulkan instance: API 1.2, validation %s, debug utils %s, portability enumeration %s",
+      layers.empty() ? "off" : "on", debug_utils_enabled ? "on" : "off", portability ? "on" : "off");
   }
 
   void VLKDevice::DestroyInstance()
@@ -127,12 +178,12 @@ namespace RayGene3D
 
   void VLKDevice::CreateMessenger()
   {
-    if (!debug) return;
+    if (!debug_utils_enabled) return;
 
     const auto debug_fn = [](VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDebugUtilsMessageTypeFlagsEXT messageType,
       const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData) -> VkBool32 //VKAPI_ATTR VkBool32 VKAPI_CALL
     {
-      BLAST_LOG(pCallbackData->pMessage);
+      BLAST_LOG("%s", pCallbackData->pMessage);
 
       return VK_FALSE;
     };
@@ -145,7 +196,12 @@ namespace RayGene3D
     createInfo.pUserData = nullptr;
 
     auto vkCreateDebugUtilsMessengerEXT = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
-    BLAST_ASSERT(VK_SUCCESS == vkCreateDebugUtilsMessengerEXT(instance, &createInfo, nullptr, &messenger));
+    if (!vkCreateDebugUtilsMessengerEXT ||
+        vkCreateDebugUtilsMessengerEXT(instance, &createInfo, nullptr, &messenger) != VK_SUCCESS)
+    {
+      messenger = nullptr;
+      BLAST_LOG("Vulkan debug messenger unavailable");
+    }
 
     vkSetDebugUtilsObjectNameEXT = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectNameEXT");
   }
@@ -153,13 +209,12 @@ namespace RayGene3D
 
   void VLKDevice::DestroyMessenger()
   {
+    vkSetDebugUtilsObjectNameEXT = nullptr;
+    if (!instance || !messenger) return;
     auto vkDestroyDebugUtilsMessengerEXT = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
-
-    if (instance && messenger)
-    {
+    if (vkDestroyDebugUtilsMessengerEXT)
       vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
-      messenger = nullptr;
-    }
+    messenger = nullptr;
   }
 
   void VLKDevice::CreateSurface()
@@ -170,19 +225,19 @@ namespace RayGene3D
     create_info.dpy = reinterpret_cast<Display*>(display);
     create_info.window = reinterpret_cast<Window>(window);
     create_info.flags = 0;
-    BLAST_ASSERT(VK_SUCCESS == vkCreateXlibSurfaceKHR(instance, &create_info, nullptr, &surface));
+    CheckVulkan(vkCreateXlibSurfaceKHR(instance, &create_info, nullptr, &surface), "vkCreateXlibSurfaceKHR");
 #elif _WIN32
     auto create_info = VkWin32SurfaceCreateInfoKHR{};
     create_info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
     create_info.hwnd = reinterpret_cast<HWND>(window);
-    create_info.hinstance = reinterpret_cast<HINSTANCE>(instance);
+    create_info.hinstance = reinterpret_cast<HINSTANCE>(display);
     create_info.flags = 0;
-    BLAST_ASSERT(VK_SUCCESS == vkCreateWin32SurfaceKHR(instance, &create_info, nullptr, &surface));
+    CheckVulkan(vkCreateWin32SurfaceKHR(instance, &create_info, nullptr, &surface), "vkCreateWin32SurfaceKHR");
 #elif __APPLE__
     auto create_info = VkMetalSurfaceCreateInfoEXT{};
     create_info.sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
     create_info.pLayer = reinterpret_cast<CAMetalLayer*>(window);
-    BLAST_ASSERT(VK_SUCCESS == vkCreateMetalSurfaceEXT(instance, &create_info, nullptr, &surface));
+    CheckVulkan(vkCreateMetalSurfaceEXT(instance, &create_info, nullptr, &surface), "vkCreateMetalSurfaceEXT");
 #endif
   }
 
@@ -198,169 +253,160 @@ namespace RayGene3D
 
   void VLKDevice::CreateDevice()
   {
-    auto extension_names = std::vector<const char*>
-    {
-      VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-    };
+    const auto adapters = EnumerateVulkan<VkPhysicalDevice>("vkEnumeratePhysicalDevices",
+      [&](uint32_t* count, VkPhysicalDevice* data) {
+        return vkEnumeratePhysicalDevices(instance, count, data);
+      });
+    if (adapters.empty()) throw std::runtime_error("Vulkan found no physical devices");
+    if (ordinal >= adapters.size())
+      throw std::out_of_range("Invalid Vulkan device_ordinal " + std::to_string(ordinal) +
+        ". Valid range: 0.." + std::to_string(adapters.size() - 1));
+    adapter = adapters[ordinal];
 
-
-    auto adapter_count = uint32_t{ 0 };
-    BLAST_ASSERT(VK_SUCCESS == vkEnumeratePhysicalDevices(instance, &adapter_count, nullptr));
-    auto adapter_array = std::vector<VkPhysicalDevice>(adapter_count);
-    BLAST_ASSERT(VK_SUCCESS == vkEnumeratePhysicalDevices(instance, &adapter_count, adapter_array.data()));
-
-    BLAST_ASSERT(ordinal <= adapter_count);
-    adapter = adapter_array[ordinal];
-
+    VkPhysicalDeviceDriverProperties driver{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    VkPhysicalDeviceProperties2 gpu{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
     vkGetPhysicalDeviceProperties(adapter, &properties);
-    vkGetPhysicalDeviceFeatures(adapter, &features);
+    if (properties.apiVersion < VK_API_VERSION_1_2)
+      throw std::runtime_error(std::string(properties.deviceName) + " does not support Vulkan 1.2");
     vkGetPhysicalDeviceMemoryProperties(adapter, &memory);
 
-    auto queue_count = uint32_t{ 0 };
-    vkGetPhysicalDeviceQueueFamilyProperties(adapter, &queue_count, nullptr);
-    auto queue_array = std::vector<VkQueueFamilyProperties>(queue_count);
-    vkGetPhysicalDeviceQueueFamilyProperties(adapter, &queue_count, queue_array.data());
+    const auto available = EnumerateVulkan<VkExtensionProperties>("vkEnumerateDeviceExtensionProperties",
+      [&](uint32_t* count, VkExtensionProperties* data) {
+        return vkEnumerateDeviceExtensionProperties(adapter, nullptr, count, data);
+      });
+    if (!HasExtension(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+      throw std::runtime_error("Selected Vulkan device lacks VK_KHR_swapchain");
+    std::vector<const char*> extensions{ VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    const bool subset = HasExtension(available, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+    if (subset) extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
 
-    const auto queue_flags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT;
-    for (uint32_t i = 0; i < queue_count; ++i)
+    // The renderer submits graphics, compute, transfers and presentation on one queue.
+    // Graphics and compute queues implicitly support transfer operations.
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(adapter, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> queues(count);
+    if (count) vkGetPhysicalDeviceQueueFamilyProperties(adapter, &count, queues.data());
+    constexpr VkQueueFlags required = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+    family = VK_QUEUE_FAMILY_IGNORED;
+    for (uint32_t i = 0; i < count; ++i)
     {
-      if (queue_array[i].queueFlags & queue_flags)
+      if (!queues[i].queueCount || (queues[i].queueFlags & required) != required) continue;
+      VkBool32 present = VK_FALSE;
+      CheckVulkan(vkGetPhysicalDeviceSurfaceSupportKHR(adapter, i, surface, &present),
+        "vkGetPhysicalDeviceSurfaceSupportKHR");
+      if (present)
       {
         family = i;
         break;
       }
-      //VkBool32 presentSupport = false;
-      //vkGetPhysicalDeviceSurfaceSupportKHR(deviceItem, i, surface, &presentSupport);
-      //if (!presentSupport) continue;
     }
-    BLAST_ASSERT(family != -1);
+    if (family == VK_QUEUE_FAMILY_IGNORED)
+      throw std::runtime_error(std::string(properties.deviceName) +
+        " has no single queue family supporting graphics, compute and presentation to this window");
 
-    auto extension_count = uint32_t{ 0 };
-    BLAST_ASSERT(VK_SUCCESS == vkEnumerateDeviceExtensionProperties(adapter, nullptr, &extension_count, nullptr));
-    auto extension_array = std::vector<VkExtensionProperties>(extension_count);
-    BLAST_ASSERT(VK_SUCCESS == vkEnumerateDeviceExtensionProperties(adapter, nullptr, &extension_count, extension_array.data()));
-
-    const auto extension_check_fn = [&extension_array](const char* extension)
+    // Query only advertised extension structures. Enable only features the renderer uses.
+    const bool has_rt = allow_ray_tracing && HasExtension(available, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) &&
+      HasExtension(available, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+      HasExtension(available, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME) &&
+      HasExtension(available, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+    const bool has_mesh = allow_mesh_shaders && HasExtension(available, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+    VkPhysicalDeviceRayQueryFeaturesKHR query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+    VkPhysicalDeviceRayTracingPipelineFeaturesKHR tracing{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+    VkPhysicalDeviceMeshShaderFeaturesEXT mesh{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
+    VkPhysicalDeviceVulkan12Features vk12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+    VkPhysicalDeviceFeatures2 supported{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    supported.pNext = &vk12;
+    if (has_rt)
     {
-      return std::any_of(extension_array.begin(), extension_array.end(),
-        [extension](const VkExtensionProperties& e) { return strncmp(e.extensionName, extension, 256) == 0; } );
-    };
-
-    {
-      ray_tracing_supported = extension_check_fn(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-      ray_tracing_supported &= extension_check_fn(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-      ray_tracing_supported &= extension_check_fn(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-
-      if (ray_tracing_supported)
-      {
-        ray_tracing_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
-        VkPhysicalDeviceProperties2 device_properties = {};
-        device_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-        device_properties.pNext = &ray_tracing_properties;
-        vkGetPhysicalDeviceProperties2(adapter, &device_properties);
-
-        extension_names.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-        extension_names.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-        extension_names.push_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-
-        // DXC lowers HLSL TraceRay() with a RayQuery-backed implementation (SPIR-V RayQueryKHR capability),
-        // so VK_KHR_ray_query must be enabled alongside the ray tracing pipeline.
-        ray_query_supported = extension_check_fn(VK_KHR_RAY_QUERY_EXTENSION_NAME);
-        if (ray_query_supported)
-        {
-          extension_names.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
-        }
-      }
+      vk12.pNext = &tracing;
+      tracing.pNext = &query;
+      query.pNext = &acceleration;
     }
-
+    if (has_mesh)
     {
-      mesh_shader_supported = extension_check_fn(VK_EXT_MESH_SHADER_EXTENSION_NAME);
-      mesh_shader_supported &= extension_check_fn(VK_KHR_8BIT_STORAGE_EXTENSION_NAME);
-
-      if (mesh_shader_supported)
-      {
-        mesh_shader_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
-        VkPhysicalDeviceProperties2 device_properties = {};
-        device_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-        device_properties.pNext = &mesh_shader_properties;
-        vkGetPhysicalDeviceProperties2(adapter, &device_properties);
-
-        extension_names.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
-        extension_names.push_back(VK_KHR_8BIT_STORAGE_EXTENSION_NAME);
-      }
+      mesh.pNext = vk12.pNext;
+      vk12.pNext = &mesh;
     }
+    vkGetPhysicalDeviceFeatures2(adapter, &supported);
+    features = supported.features;
+    if (!features.samplerAnisotropy || !features.robustBufferAccess || !features.imageCubeArray)
+      throw std::runtime_error("Vulkan requires samplerAnisotropy, robustBufferAccess and imageCubeArray");
 
-    VkPhysicalDeviceAccelerationStructureFeaturesKHR as_features = {};
-    as_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-    as_features.pNext = nullptr;
-    as_features.accelerationStructure = true;
+    // The current DXC tracing path also uses RayQueryKHR.
+    ray_tracing_supported = has_rt && vk12.bufferDeviceAddress && acceleration.accelerationStructure &&
+      tracing.rayTracingPipeline && query.rayQuery;
+    ray_query_supported = ray_tracing_supported;
+    mesh_shader_supported = has_mesh && mesh.meshShader && mesh.taskShader && vk12.storageBuffer8BitAccess;
 
-    VkPhysicalDeviceRayQueryFeaturesKHR rq_features = {};
-    rq_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
-    rq_features.pNext = &as_features;
-    rq_features.rayQuery = ray_query_supported ? VK_TRUE : VK_FALSE;
+    VkPhysicalDeviceFeatures2 enabled{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    enabled.features.samplerAnisotropy = VK_TRUE;
+    enabled.features.robustBufferAccess = VK_TRUE;
+    enabled.features.imageCubeArray = VK_TRUE;
+    vk12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+    enabled.pNext = &vk12;
+    gpu.pNext = &driver;
+    if (ray_tracing_supported)
+    {
+      extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+      extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+      extensions.push_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+      extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+      vk12.bufferDeviceAddress = VK_TRUE;
+      acceleration = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+      acceleration.accelerationStructure = VK_TRUE;
+      query.pNext = &acceleration;
+      tracing = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+      tracing.rayTracingPipeline = VK_TRUE;
+      tracing.pNext = &query;
+      vk12.pNext = &tracing;
+      ray_tracing_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
+      driver.pNext = &ray_tracing_properties;
+    }
+    if (mesh_shader_supported)
+    {
+      extensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
+      vk12.storageBuffer8BitAccess = VK_TRUE;
+      mesh = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
+      mesh.meshShader = mesh.taskShader = VK_TRUE;
+      mesh.pNext = vk12.pNext;
+      vk12.pNext = &mesh;
+      mesh_shader_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
+      mesh_shader_properties.pNext = driver.pNext;
+      driver.pNext = &mesh_shader_properties;
+    }
+    vkGetPhysicalDeviceProperties2(adapter, &gpu);
+    mesh_shader_properties.pNext = nullptr;
 
-    VkPhysicalDeviceRayTracingPipelineFeaturesKHR rtp_features = {};
-    rtp_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-    rtp_features.pNext = ray_query_supported ? static_cast<void*>(&rq_features) : static_cast<void*>(&as_features);
-    rtp_features.rayTracingPipeline = true;
-
-    VkPhysicalDeviceBufferDeviceAddressFeatures bda_features = {};
-    bda_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
-    bda_features.pNext = &rtp_features;
-    bda_features.bufferDeviceAddress = true;
-
-    VkPhysicalDeviceMeshShaderFeaturesEXT ms_features = {};
-    ms_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
-    ms_features.pNext = ray_tracing_supported ? &bda_features : nullptr;
-    ms_features.meshShader = true;
-    ms_features.taskShader = true;
-
-    VkPhysicalDevice8BitStorageFeatures b8_features = {};
-    b8_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES;
-    b8_features.pNext = &ms_features;
-    b8_features.storageBuffer8BitAccess = true;
-
-    void* extention_features = 
-      mesh_shader_supported ? (void*) & b8_features : 
-      ray_tracing_supported ? (void*) & bda_features: 
-      nullptr;
-
-    VkPhysicalDeviceFeatures enabled_features{};
-    BLAST_ASSERT(features.samplerAnisotropy);          enabled_features.samplerAnisotropy = true;
-    BLAST_ASSERT(features.robustBufferAccess);         enabled_features.robustBufferAccess = true;
-    //BLAST_ASSERT(features.geometryShader);             enabled_features.geometryShader = true;
-    //BLAST_ASSERT(features.tessellationShader);         enabled_features.tessellationShader = true;
-    BLAST_ASSERT(features.imageCubeArray);             enabled_features.imageCubeArray = true;
-    //BLAST_ASSERT(features.multiViewport);              enabled_features.multiViewport = true;
-
-    VkDeviceQueueCreateInfo queue_create_info = {};
-    queue_create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    queue_create_info.queueFamilyIndex = family;
-    queue_create_info.queueCount = 1;
-    const float priority = 1.0f; // 0.0...1.0
-    queue_create_info.pQueuePriorities = &priority;
-
-    VkDeviceCreateInfo device_create_info = {};
-    device_create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    device_create_info.pNext = extention_features;
-    device_create_info.pQueueCreateInfos = &queue_create_info;
-    device_create_info.queueCreateInfoCount = 1;
-    device_create_info.enabledLayerCount = 0;
-    device_create_info.ppEnabledLayerNames = nullptr;
-    device_create_info.enabledExtensionCount = uint32_t(extension_names.size());
-    device_create_info.ppEnabledExtensionNames = extension_names.data();
-    device_create_info.pEnabledFeatures = &enabled_features;
-    BLAST_ASSERT(VK_SUCCESS == vkCreateDevice(adapter, &device_create_info, nullptr, &device));
-
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo queue_info{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
+    queue_info.queueFamilyIndex = family;
+    queue_info.queueCount = 1;
+    queue_info.pQueuePriorities = &priority;
+    VkDeviceCreateInfo info{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
+    info.pNext = &enabled;
+    info.pQueueCreateInfos = &queue_info;
+    info.queueCreateInfoCount = 1;
+    info.enabledExtensionCount = uint32_t(extensions.size());
+    info.ppEnabledExtensionNames = extensions.data();
+    CheckVulkan(vkCreateDevice(adapter, &info, nullptr, &device), "vkCreateDevice");
     vkGetDeviceQueue(device, family, 0, &queue);
 
-    BLAST_LOG("Device is created on %s [RT:%s, MS:%s]",
-      properties.deviceName,
-      ray_tracing_supported ? "On" : "Off",
-      mesh_shader_supported ? "On" : "Off");
-
     name = std::string(properties.deviceName) + " (Vulkan API)";
+    BLAST_LOG("Vulkan GPU [%u] %s (detected: %zu), device API %u.%u.%u", ordinal, properties.deviceName,
+      adapters.size(), VK_API_VERSION_MAJOR(properties.apiVersion), VK_API_VERSION_MINOR(properties.apiVersion),
+      VK_API_VERSION_PATCH(properties.apiVersion));
+    BLAST_LOG("Driver: %s %s (version 0x%08x)", driver.driverName, driver.driverInfo, properties.driverVersion);
+    for (uint32_t i = 0; i < memory.memoryHeapCount; ++i)
+    {
+      const auto& heap = memory.memoryHeaps[i];
+      if (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+        BLAST_LOG("Device-local heap %u: %llu MiB", i, static_cast<unsigned long long>(heap.size >> 20));
+    }
+    BLAST_LOG("Queue family %u: graphics, compute, transfer, presentation", family);
+    BLAST_LOG("Enabled: ray tracing %s, ray queries %s, mesh/task shaders %s, portability subset %s",
+      ray_tracing_supported ? "on" : "off", ray_query_supported ? "on" : "off",
+      mesh_shader_supported ? "on" : "off", subset ? "on" : "off");
   }
 
 
@@ -377,55 +423,112 @@ namespace RayGene3D
     }
   }
 
-  void VLKDevice::CreateSwapchain()
+  bool VLKDevice::CreateSwapchain()
   {
-    auto capabilities = VkSurfaceCapabilitiesKHR{0};
-    BLAST_ASSERT(VK_SUCCESS == vkGetPhysicalDeviceSurfaceCapabilitiesKHR(adapter, surface, &capabilities));
-    auto format_count = uint32_t{ 0u };
-    BLAST_ASSERT(VK_SUCCESS == vkGetPhysicalDeviceSurfaceFormatsKHR(adapter, surface, &format_count, nullptr));
-    auto format_array = std::vector<VkSurfaceFormatKHR>(format_count);
-    BLAST_ASSERT(VK_SUCCESS == vkGetPhysicalDeviceSurfaceFormatsKHR(adapter, surface, &format_count, format_array.data()));
+    VkSurfaceCapabilitiesKHR caps{};
+    CheckVulkan(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(adapter, surface, &caps),
+      "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+      throw std::runtime_error("The Vulkan surface cannot receive backbuffer copies");
 
-    auto mode_count = uint32_t{ 0u };
-    BLAST_ASSERT(VK_SUCCESS == vkGetPhysicalDeviceSurfacePresentModesKHR(adapter, surface, &mode_count, nullptr));
-    auto mode_array = std::vector<VkPresentModeKHR>(mode_count);
-    BLAST_ASSERT(VK_SUCCESS == vkGetPhysicalDeviceSurfacePresentModesKHR(adapter, surface, &mode_count, mode_array.data()));
+    const auto formats = EnumerateVulkan<VkSurfaceFormatKHR>("vkGetPhysicalDeviceSurfaceFormatsKHR",
+      [&](uint32_t* count, VkSurfaceFormatKHR* data) {
+        return vkGetPhysicalDeviceSurfaceFormatsKHR(adapter, surface, count, data);
+      });
+    const auto modes = EnumerateVulkan<VkPresentModeKHR>("vkGetPhysicalDeviceSurfacePresentModesKHR",
+      [&](uint32_t* count, VkPresentModeKHR* data) {
+        return vkGetPhysicalDeviceSurfacePresentModesKHR(adapter, surface, count, data);
+      });
 
-    auto support = VkBool32{ false };
-    BLAST_ASSERT(VK_SUCCESS == vkGetPhysicalDeviceSurfaceSupportKHR(adapter, family, surface, &support));
-
-    if (support == VK_TRUE)
+    VkSwapchainCreateInfoKHR info{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
+    info.surface = surface;
+    info.minImageCount = std::max(3u, caps.minImageCount);
+    if (caps.maxImageCount) info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
+    // The renderer copies BGRA bytes directly, without a color conversion pass.
+    for (auto preferred : { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB })
     {
-      auto create_info = VkSwapchainCreateInfoKHR{};
-      create_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-      create_info.surface = surface;
-      create_info.minImageCount = 3;
-      create_info.imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
-      create_info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-      create_info.imageExtent = { extent_x, extent_y };
-      create_info.imageArrayLayers = 1;
-      create_info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-      create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-      create_info.queueFamilyIndexCount = 0;
-      create_info.pQueueFamilyIndices = nullptr;
-      create_info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-      create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-      create_info.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-      create_info.clipped = VK_TRUE;
-      create_info.oldSwapchain = VK_NULL_HANDLE;
-      BLAST_ASSERT(VK_SUCCESS == vkCreateSwapchainKHR(device, &create_info, nullptr, &swapchain));
-
-      auto image_count = uint32_t{ 0u };
-      BLAST_ASSERT(VK_SUCCESS == vkGetSwapchainImagesKHR(device, swapchain, &image_count, nullptr));
-      auto image_array = std::vector<VkImage>(image_count);
-      BLAST_ASSERT(VK_SUCCESS == vkGetSwapchainImagesKHR(device, swapchain, &image_count, image_array.data()));
-
-      if (image_count != 0)
+      if (std::any_of(formats.begin(), formats.end(), [preferred](const auto& f) {
+        return f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR &&
+          (f.format == preferred || f.format == VK_FORMAT_UNDEFINED);
+      }))
       {
-        images.resize(image_count);
-        vkGetSwapchainImagesKHR(device, swapchain, &image_count, images.data());
+        info.imageFormat = preferred;
+        break;
       }
     }
+    if (info.imageFormat == VK_FORMAT_UNDEFINED)
+      throw std::runtime_error("Vulkan surface lacks a compatible BGRA8 format with sRGB color space");
+    info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    info.imageExtent = caps.currentExtent;
+    if (info.imageExtent.width == UINT32_MAX)
+    {
+      info.imageExtent.width = std::clamp(extent_x, caps.minImageExtent.width, caps.maxImageExtent.width);
+      info.imageExtent.height = std::clamp(extent_y, caps.minImageExtent.height, caps.maxImageExtent.height);
+    }
+    if (!info.imageExtent.width || !info.imageExtent.height)
+      return false;
+    extent_x = info.imageExtent.width;
+    extent_y = info.imageExtent.height;
+    info.imageArrayLayers = 1;
+    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.preTransform = caps.currentTransform;
+    for (auto alpha : { VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+      VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR })
+    {
+      if (caps.supportedCompositeAlpha & alpha)
+      {
+        info.compositeAlpha = alpha;
+        break;
+      }
+    }
+    info.presentMode = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end()
+      ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
+    info.clipped = VK_TRUE;
+    info.oldSwapchain = swapchain;
+    VkSwapchainKHR replacement{};
+    const auto result = vkCreateSwapchainKHR(device, &info, nullptr, &replacement);
+    if (result == VK_ERROR_DEVICE_LOST) DeviceLost("vkCreateSwapchainKHR");
+    CheckVulkan(result, "vkCreateSwapchainKHR");
+    DestroySwapchain();
+    swapchain = replacement;
+    images = EnumerateVulkan<VkImage>("vkGetSwapchainImagesKHR", [&](uint32_t* count, VkImage* data) {
+      return vkGetSwapchainImagesKHR(device, swapchain, count, data);
+    });
+    if (images.empty()) throw std::runtime_error("Vulkan swapchain returned no images");
+    BLAST_LOG("Swapchain: %ux%u, %zu images, BGRA8 %s, %s", extent_x, extent_y, images.size(),
+      info.imageFormat == VK_FORMAT_B8G8R8A8_UNORM ? "UNORM" : "sRGB",
+      info.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "FIFO");
+    return true;
+  }
+
+  void VLKDevice::DeviceLost(const char* operation) const
+  {
+    device_lost = true;
+    throw std::runtime_error(std::string(operation) + " failed (VK_ERROR_DEVICE_LOST, VkResult -4). Restart the application.");
+  }
+
+  bool VLKDevice::PrepareFrame(uint32_t width, uint32_t height)
+  {
+    if (device_lost) throw std::runtime_error("Cannot render after VK_ERROR_DEVICE_LOST");
+    if (!width || !height) return false;
+    if (!recreate_swapchain && width == extent_x && height == extent_y) return true;
+
+    auto idle = vkDeviceWaitIdle(device);
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+    SimulateDeviceLoss(idle, device, presented_frames, "vkDeviceWaitIdle-resize");
+#endif
+    if (idle == VK_ERROR_DEVICE_LOST) DeviceLost("vkDeviceWaitIdle-resize");
+    BLAST_ASSERT(idle == VK_SUCCESS);
+    recreate_swapchain = true;
+    extent_x = width;
+    extent_y = height;
+    if (!CreateSwapchain()) return false;
+    // A failed present may leave the previous synchronization objects signaled.
+    DestroyFence();
+    CreateFence();
+    recreate_swapchain = false;
+    return true;
   }
 
   void VLKDevice::DestroySwapchain()
@@ -442,9 +545,9 @@ namespace RayGene3D
   {
     CreateInstance();
     CreateMessenger();
-    CreateDevice();
     CreateSurface();
-    CreateSwapchain();
+    CreateDevice();
+    if (!CreateSwapchain()) throw std::runtime_error("Vulkan surface has zero drawable extent");
     CreatePool();
     CreateFence();
     CreateStaging();
@@ -453,6 +556,7 @@ namespace RayGene3D
 
   void VLKDevice::Use()
   {
+    if (device_lost) throw std::runtime_error("Cannot render after VK_ERROR_DEVICE_LOST");
     auto src_image = reinterpret_cast<VLKResource*>(screen.get())->GetImage();
     {
       {
@@ -461,6 +565,15 @@ namespace RayGene3D
         begin_info.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
         begin_info.pInheritanceInfo = nullptr;
         BLAST_ASSERT(VK_SUCCESS == vkBeginCommandBuffer(command_buffer, &begin_info));
+
+        // Initialize newly allocated storage images once, before any pass can bind them.
+        if (!initial_storage_layouts.empty())
+        {
+          vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
+            uint32_t(initial_storage_layouts.size()), initial_storage_layouts.data());
+          initial_storage_layouts.clear();
+        }
 
         for (auto& pass : passes)
         {
@@ -486,16 +599,38 @@ namespace RayGene3D
         submit_info.pCommandBuffers = &command_buffer;
         submit_info.signalSemaphoreCount = uint32_t(signals.size());
         submit_info.pSignalSemaphores = signals.data();
-        BLAST_ASSERT(VK_SUCCESS == vkQueueSubmit(queue, 1, &submit_info, fence));
+        auto submitted = vkQueueSubmit(queue, 1, &submit_info, fence);
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+        SimulateDeviceLoss(submitted, device, presented_frames, "vkQueueSubmit-render");
+#endif
+        if (submitted == VK_ERROR_DEVICE_LOST) DeviceLost("vkQueueSubmit-render");
+        BLAST_ASSERT(submitted == VK_SUCCESS);
 
-        BLAST_ASSERT(VK_SUCCESS == vkWaitForFences(device, 1, &fence, true, UINT64_MAX));
+        auto waited = vkWaitForFences(device, 1, &fence, true, UINT64_MAX);
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+        SimulateDeviceLoss(waited, device, presented_frames, "vkWaitForFences-render");
+#endif
+        if (waited == VK_ERROR_DEVICE_LOST) DeviceLost("vkWaitForFences-render");
+        BLAST_ASSERT(waited == VK_SUCCESS);
       }
     }
 
 
     {
       uint32_t image_index = 0;
-      vkAcquireNextImageKHR(device, swapchain, std::numeric_limits<uint64_t>::max(), imageAvailableSemaphore, VK_NULL_HANDLE, &image_index);
+      auto acquired = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX,
+        imageAvailableSemaphore, VK_NULL_HANDLE, &image_index);
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+      SimulateDeviceLoss(acquired, device, presented_frames, "vkAcquireNextImageKHR");
+#endif
+      if (acquired == VK_ERROR_DEVICE_LOST) DeviceLost("vkAcquireNextImageKHR");
+      if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
+      {
+        recreate_swapchain = true;
+        return;
+      }
+      if (acquired == VK_SUBOPTIMAL_KHR) recreate_swapchain = true;
+      else CheckVulkan(acquired, "vkAcquireNextImageKHR");
 
       auto dst_image = images.at(image_index);
 
@@ -594,7 +729,7 @@ namespace RayGene3D
       VkSubmitInfo submitInfo = {};
       submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
       VkSemaphore waitSemaphores[] = { imageAvailableSemaphore };
-      VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT };
+      VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_TRANSFER_BIT };
       submitInfo.waitSemaphoreCount = 1;
       submitInfo.pWaitSemaphores = waitSemaphores;
       submitInfo.pWaitDstStageMask = waitStages;
@@ -603,7 +738,12 @@ namespace RayGene3D
       VkSemaphore signalSemaphores[] = { renderFinishedSemaphore };
       submitInfo.signalSemaphoreCount = 1;
       submitInfo.pSignalSemaphores = signalSemaphores;
-      BLAST_ASSERT(VK_SUCCESS == vkQueueSubmit(queue, 1, &submitInfo, VK_NULL_HANDLE));
+      auto submitted = vkQueueSubmit(queue, 1, &submitInfo, VK_NULL_HANDLE);
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+      SimulateDeviceLoss(submitted, device, presented_frames, "vkQueueSubmit-present");
+#endif
+      if (submitted == VK_ERROR_DEVICE_LOST) DeviceLost("vkQueueSubmit-present");
+      BLAST_ASSERT(submitted == VK_SUCCESS);
 
       VkPresentInfoKHR presentInfo = {};
       presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -614,7 +754,16 @@ namespace RayGene3D
       presentInfo.pSwapchains = swapchains;
       presentInfo.pImageIndices = &image_index;
       presentInfo.pResults = nullptr;
-      BLAST_ASSERT(VK_SUCCESS == vkQueuePresentKHR(queue, &presentInfo));
+      auto presented = vkQueuePresentKHR(queue, &presentInfo);
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+      SimulateDeviceLoss(presented, device, presented_frames, "vkQueuePresentKHR");
+#endif
+      if (presented == VK_ERROR_DEVICE_LOST) DeviceLost("vkQueuePresentKHR");
+      if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR)
+        recreate_swapchain = true;
+      else
+        CheckVulkan(presented, "vkQueuePresentKHR");
+      if (presented != VK_ERROR_OUT_OF_DATE_KHR) ++presented_frames;
     }
   }
 
@@ -658,31 +807,28 @@ namespace RayGene3D
   {
     const auto size = staging_size;
     const auto usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    const auto buffer = CreateBuffer("device_staging_buffer", size, usage);
-    const auto requirements = GetRequirements(buffer);
+    staging_buffer = CreateBuffer("device_staging_buffer", size, usage);
+    const auto requirements = GetRequirements(staging_buffer);
     const auto property = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     const auto index = GetMemoryIndex(property, requirements.memoryTypeBits);
-    const auto memory = AllocateMemory(requirements.size, index, false);
+    staging_memory = AllocateMemory(requirements.size, index, false);
 
-    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device, buffer, memory, 0));
-
-    staging_buffer = buffer;
-    staging_memory = memory;
+    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device, staging_buffer, staging_memory, 0));
   }
 
 
   void VLKDevice::DestroyStaging()
   {
-    if (staging_memory)
-    {
-      vkFreeMemory(device, staging_memory, nullptr);
-      staging_memory = nullptr;
-    }
-
     if (staging_buffer)
     {
       vkDestroyBuffer(device, staging_buffer, nullptr);
       staging_buffer = nullptr;
+    }
+
+    if (staging_memory)
+    {
+      vkFreeMemory(device, staging_memory, nullptr);
+      staging_memory = nullptr;
     }
   }
 
@@ -693,18 +839,15 @@ namespace RayGene3D
 
     const auto size = scratch_size;
     const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    const auto buffer = CreateBuffer("device_scratch_buffer", size, usage);
-    const auto requirements = GetRequirements(buffer);
+    scratch_buffer = CreateBuffer("device_scratch_buffer", size, usage);
+    const auto requirements = GetRequirements(scratch_buffer);
     const auto property = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     const auto index = GetMemoryIndex(property, requirements.memoryTypeBits);
-    const auto memory = AllocateMemory(requirements.size, index, true);
+    scratch_memory = AllocateMemory(requirements.size, index, true);
 
-    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device, buffer, memory, 0));
+    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device, scratch_buffer, scratch_memory, 0));
 
-    scratch_buffer = buffer;
-    scratch_memory = memory;
-
-    scratch_address = GetAddress(buffer);
+    scratch_address = GetAddress(scratch_buffer);
   }
 
 
@@ -713,16 +856,16 @@ namespace RayGene3D
   {
     if (!ray_tracing_supported) return;
 
-    if (scratch_memory)
-    {
-      vkFreeMemory(device, scratch_memory, nullptr);
-      scratch_memory = nullptr;
-    }
-
     if (scratch_buffer)
     {
       vkDestroyBuffer(device, scratch_buffer, nullptr);
       scratch_buffer = nullptr;
+    }
+
+    if (scratch_memory)
+    {
+      vkFreeMemory(device, scratch_memory, nullptr);
+      scratch_memory = nullptr;
     }
   }
 
@@ -766,7 +909,7 @@ namespace RayGene3D
     name_info.objectHandle = reinterpret_cast<uint64_t>(buffer);
     name_info.pObjectName = name;
 
-    BLAST_ASSERT(VK_SUCCESS == vkSetDebugUtilsObjectNameEXT(device, &name_info));
+    if (vkSetDebugUtilsObjectNameEXT) vkSetDebugUtilsObjectNameEXT(device, &name_info);
 
     return buffer;
   };
@@ -799,7 +942,7 @@ namespace RayGene3D
     name_info.objectHandle = reinterpret_cast<uint64_t>(image);
     name_info.pObjectName = name;
 
-    BLAST_ASSERT(VK_SUCCESS == vkSetDebugUtilsObjectNameEXT(device, &name_info));
+    if (vkSetDebugUtilsObjectNameEXT) vkSetDebugUtilsObjectNameEXT(device, &name_info);
 
     return image;
   };
@@ -820,7 +963,7 @@ namespace RayGene3D
     return requirements;
   };
 
-  VkDeviceMemory VLKDevice::AllocateMemory(VkDeviceSize size, uint32_t index, bool addressable) const
+  VkDeviceMemory VLKDevice::AllocateMemory(VkDeviceSize size, uint32_t index, bool addressable, const char* owner) const
   {
     VkDeviceMemory memory{ nullptr };
 
@@ -833,7 +976,14 @@ namespace RayGene3D
     info.pNext             = addressable ? &flags_info : nullptr;
     info.allocationSize    = size;
     info.memoryTypeIndex   = index;
-    BLAST_ASSERT(VK_SUCCESS == vkAllocateMemory(device, &info, nullptr, &memory));
+    const auto result = VulkanCreationResult(owner, [&] {
+      return vkAllocateMemory(device, &info, nullptr, &memory);
+    });
+    if (result == VK_ERROR_DEVICE_LOST) DeviceLost("vkAllocateMemory");
+    if (result != VK_SUCCESS)
+      throw std::runtime_error(std::string("vkAllocateMemory failed for ") + (owner ? owner : "internal buffer") +
+        " (VkResult " + std::to_string(result) +
+        ", bytes " + std::to_string(size) + ", memory type " + std::to_string(index) + ")");
 
     return memory;
   };
@@ -856,23 +1006,27 @@ namespace RayGene3D
   {
     if (device)
     {
-      vkDeviceWaitIdle(device);
+      if (device_lost)
+      {
+        BLAST_LOG("Skipping vkDeviceWaitIdle after device loss");
+      }
+      else
+      {
+        const auto result = vkDeviceWaitIdle(device);
+        if (result != VK_SUCCESS)
+          BLAST_LOG("vkDeviceWaitIdle during shutdown failed (%sVkResult %d)",
+            result == VK_ERROR_DEVICE_LOST ? "VK_ERROR_DEVICE_LOST, " : "", int(result));
+      }
     }
 
-    if (screen) // screen MUST be released only after device jobs have been completed
-    {
-      screen.reset();
-    }
-
-    //for (auto& pass : passes)
-    //{
-    //  if (pass) { /*BLAST_LOG("Discarding queue [%s]", name.c_str());*/ pass->Discard(); }
-    //}
-
-    //for (auto& resource : resources)
-    //{
-    //  if (resource) { /*BLAST_LOG("Discarding resource [%s]", name.c_str());*/ resource->Discard(); }
-    //}
+    // The base Device lists otherwise outlive VkDevice. Explicitly discard
+    // children as other owners may retain shared pointers during unwinding.
+    for (const auto& pass : passes) pass->Discard();
+    passes.clear();
+    if (screen) screen->Discard();
+    screen.reset();
+    for (const auto& resource : resources) resource->Discard();
+    resources.clear();
 
     DestroyScratch();
     DestroyStaging();

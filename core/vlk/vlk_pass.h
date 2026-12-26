@@ -45,6 +45,7 @@ namespace RayGene3D
 {
   class VLKPass : public Pass
   {
+    bool discarded{ false };
   protected:
     VkCommandBuffer command_buffer{ nullptr };
     VkFence fence{ nullptr };

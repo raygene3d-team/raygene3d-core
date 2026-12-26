@@ -212,10 +212,16 @@ namespace RayGene3D
         VkSubpassDependency dependency = {};
         dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
         dependency.dstSubpass = 0;
-        dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        dependency.srcAccessMask = 0;
+        // Attachment clears run during load, including early depth/stencil tests.
         dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        if (subpass.pDepthStencilAttachment)
+        {
+          dependency.dstStageMask |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+          dependency.dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
+        dependency.srcStageMask = dependency.dstStageMask;
+        dependency.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
 
         VkRenderPassCreateInfo create_info = {};
         create_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -290,11 +296,12 @@ namespace RayGene3D
 
     VkMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    barrier.dstAccessMask = 0;
+    // Later passes can sample storage writes from the preceding reflection mip.
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 
     vkCmdPipelineBarrier(command_buffer,
-      VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
       0,
       1, &barrier,
       0, nullptr,
@@ -303,6 +310,11 @@ namespace RayGene3D
 
   void VLKPass::Discard()
   {
+    if (discarded) return;
+    discarded = true;
+    for (const auto& config : configs) config->Discard();
+    configs.clear();
+
     auto device = reinterpret_cast<VLKDevice*>(&this->GetDevice());
 
     if (framebuffer)
@@ -329,7 +341,7 @@ namespace RayGene3D
     const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments)
     : Pass(name, device, type, size_x, size_y, layers, rt_attachments, ds_attachments)
   {
-    VLKPass:Initialize();
+    InitializeVulkanObject(*this);
   }
 
   VLKPass::~VLKPass()

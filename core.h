@@ -63,10 +63,16 @@ namespace RayGene3D
 
   public:
     DeviceType GetType() const { return type; }
+    static DeviceType ResolveDeviceType(const std::string& api);
 
   public:
     void AddView(const std::shared_ptr<View>& view) { views.push_back(view); }
-    void VisitView(std::function<void(const std::shared_ptr<View>&)> visitor) { for (const auto& view : views) visitor(view.lock()); }
+    void VisitView(std::function<void(const std::shared_ptr<View>&)> visitor)
+    {
+      views.remove_if([](const auto& view) { return view.expired(); });
+      for (const auto& view : views)
+        if (auto live = view.lock()) visitor(live);
+    }
     //void RemoveView(const std::shared_ptr<View>& view) { views.remove(view); }
 
   public:

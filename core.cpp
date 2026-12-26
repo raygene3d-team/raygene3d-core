@@ -29,6 +29,7 @@ THE SOFTWARE.
 #include "core.h"
 
 #include "core/factory.h"
+#include <stdexcept>
 
 namespace RayGene3D
 {
@@ -47,40 +48,60 @@ namespace RayGene3D
     device->Discard();
   }
 
+  namespace
+  {
+    struct Backend
+    {
+      const char* api;
+      Core::DeviceType type;
+      const char* name;
+      std::unique_ptr<Device> (*create)(const std::string&);
+    };
+
+    // The first compiled backend is the platform default.
+    constexpr Backend backends[] = {
+#ifdef RAYGENE_ENABLE_METAL
+      { "metal", Core::DEVICE_MTL, "mtl_device", CreateMTLDevice },
+#endif
+#ifdef RAYGENE_ENABLE_VULKAN
+      { "vulkan", Core::DEVICE_VLK, "vlk_device", CreateVLKDevice },
+#endif
+#ifdef RAYGENE_ENABLE_DX12
+      { "dx12", Core::DEVICE_D12, "d12_device", CreateD12Device },
+#endif
+#ifdef RAYGENE_ENABLE_DX11
+      { "dx11", Core::DEVICE_D11, "d11_device", CreateD11Device },
+#endif
+    };
+  }
+
+  Core::DeviceType Core::ResolveDeviceType(const std::string& api)
+  {
+    if (api == "auto") return backends[0].type;
+
+    std::string available;
+    for (const auto& backend : backends)
+    {
+      if (api == backend.api) return backend.type;
+      available += " ";
+      available += backend.api;
+    }
+    throw std::invalid_argument("Unavailable device_api '" + api + "'. Built backends:" + available);
+  }
+
   Core::Core(DeviceType type)
     : Usable("raygene3d-core")
     , type(type)
   {
-    switch (type)
+    for (const auto& backend : backends)
     {
-      case DEVICE_UNKNOWN: break;
-    case DEVICE_VLK:
-      device = CreateVLKDevice("vlk_device");
-      break;
-
-    case DEVICE_MTL:
-#ifdef __APPLE__
-      device = CreateMTLDevice("mtl_device");
-#else
-      device = CreateVLKDevice("vlk_device");
-#endif
-      break;
-
-    case DEVICE_D11:
-#ifdef _WIN32
-      device = CreateD11Device("d11_device");
-#else
-      device = CreateVLKDevice("vlk_device");
-#endif
-      break;
-    case DEVICE_D12:
-#ifdef _WIN32
-      device = CreateD12Device("d12_device");
-#else
-      device = CreateVLKDevice("vlk_device");
-#endif
-      break;
+      if (backend.type == type)
+      {
+        device = backend.create(backend.name);
+        return;
+      }
     }
+    throw std::invalid_argument("Graphics backend unavailable in this build");
   }
 
   Core::~Core()

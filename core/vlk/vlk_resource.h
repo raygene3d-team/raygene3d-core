@@ -45,6 +45,7 @@ namespace RayGene3D
 {
   class VLKResource : public Resource
   {
+    bool discarded{ false };
   protected:
     //VkDeviceSize size{ 0 };
     VkDeviceMemory memory{ nullptr };
@@ -58,6 +59,18 @@ namespace RayGene3D
       const Range& layers_or_stride = Range{ 0u, size_t(-1) },
       View::Bind bind = View::BIND_UNKNOWN) override
     {
+      // Rebuilding screen passes also requests views on persistent scene resources.
+      // Reuse identical, now unreferenced views instead of accumulating one set per resize.
+      for (const auto& view : views)
+      {
+        if (view.use_count() == 1 && view->GetName() == name &&
+            view->GetUsage() == usage && view->GetBind() == bind &&
+            view->GetLevelsOrLength().offset == levels_or_length.offset &&
+            view->GetLevelsOrLength().length == levels_or_length.length &&
+            view->GetLayersOrStride().offset == layers_or_stride.offset &&
+            view->GetLayersOrStride().length == layers_or_stride.length)
+          return view;
+      }
       return views.emplace_back(new VLKView(name, *this, usage, levels_or_length, layers_or_stride, bind));
     }
 

@@ -53,22 +53,16 @@ namespace RayGene3D
     , rb_views(rb_views.first, rb_views.first + rb_views.second)
     , wb_views(wb_views.first, wb_views.first + wb_views.second)
   {
+    const auto retain = [this](const std::shared_ptr<View>& view) {
+      if (view) bound_resources.push_back(view->GetResource().shared_from_this());
+    };
+    ForEachBoundView(retain);
   }
 
   Batch::~Batch()
   {
-    for (const auto& entity : entities)
-    {
-      for (const auto& view : entity.va_views) if (view) view->GetResource().DestroyView(view);
-      for (const auto& view : entity.ia_views) if (view) view->GetResource().DestroyView(view);
-      const auto& view = entity.arg_view; if (view) view->GetResource().DestroyView(view);
-    }
-
-    for (const auto& view : ub_views) view->GetResource().DestroyView(view);
-    for (const auto& view : sb_views) view->GetResource().DestroyView(view);
-    for (const auto& view : ri_views) view->GetResource().DestroyView(view);
-    for (const auto& view : wi_views) view->GetResource().DestroyView(view);
-    for (const auto& view : rb_views) view->GetResource().DestroyView(view);
-    for (const auto& view : wb_views) view->GetResource().DestroyView(view);
+    ForEachBoundView([](const std::shared_ptr<View>& view) {
+      if (view) view->GetResource().DestroyView(view);
+    });
   }
 }

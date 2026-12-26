@@ -29,6 +29,7 @@ THE SOFTWARE.
 
 #include "vlk_resource.h"
 #include "vlk_device.h"
+#include "vlk_fault.h"
 
 namespace RayGene3D
 {
@@ -48,7 +49,7 @@ namespace RayGene3D
     case TYPE_UNKNOWN: break;
     case TYPE_BUFFER:
     {
-      const auto get_bind = [this]()
+      const auto get_bind = [this, device]()
         {
           uint32_t bind = 0;
           bind = usage & USAGE_SHADER_RESOURCE ? bind | (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) : bind;
@@ -57,7 +58,12 @@ namespace RayGene3D
           bind = usage & USAGE_INDEX_ARRAY ? bind | (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT) : bind;
           bind = usage & USAGE_CONSTANT_DATA ? bind | (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) : bind;
           bind = usage & USAGE_ARGUMENT_LIST ? bind | (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) : bind;
-          bind = usage & USAGE_RAYTRACING_INPUT ? bind | (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR) : bind;
+          if (usage & USAGE_RAYTRACING_INPUT)
+          {
+            bind |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            if (device->GetRayTracingSupported())
+              bind |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+          }
 
           return bind;
         };
@@ -66,18 +72,15 @@ namespace RayGene3D
         const auto addressable = hint & HINT_ADDRESS_BUFFER && device->GetRayTracingSupported();
         const auto size = levels_or_length * layers_or_stride;
         const auto usage = get_bind() | (addressable ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
-        const auto buffer = device->CreateBuffer(name.c_str(), size, usage);
+        buffer = device->CreateBuffer(name.c_str(), size, usage);
         const auto requirements = device->GetRequirements(buffer);
         const auto flags = get_flags();
         const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
 
         BLAST_LOG("Allocating %d bytes [%s]", requirements.size, name.c_str());
-        const auto memory = device->AllocateMemory(requirements.size, index, addressable);
+        memory = device->AllocateMemory(requirements.size, index, addressable, name.c_str());
 
         BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), buffer, memory, 0));
-
-        this->buffer = buffer;
-        this->memory = memory;
       }
 
       //auto create_info = VkBufferCreateInfo{};
@@ -158,8 +161,15 @@ namespace RayGene3D
           submit_info.commandBufferCount = 1;
           submit_info.pCommandBuffers = &command_buffer;
 
-          BLAST_ASSERT(VK_SUCCESS == vkQueueSubmit(device->GetQueue(), 1, &submit_info, VK_NULL_HANDLE));
-          BLAST_ASSERT(VK_SUCCESS == vkQueueWaitIdle(device->GetQueue()));
+          const auto submitted = vkQueueSubmit(device->GetQueue(), 1, &submit_info, VK_NULL_HANDLE);
+          if (submitted == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueSubmit-upload");
+          BLAST_ASSERT(submitted == VK_SUCCESS);
+          auto idle = vkQueueWaitIdle(device->GetQueue());
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+          SimulateDeviceLoss(idle, device->GetDevice(), device->GetPresentedFrames(), "vkQueueWaitIdle-upload");
+#endif
+          if (idle == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueWaitIdle-upload");
+          BLAST_ASSERT(idle == VK_SUCCESS);
         }
         vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &command_buffer);
 
@@ -290,29 +300,37 @@ namespace RayGene3D
         const auto layers = layers_or_stride;
         const auto usage = get_bind();
         const auto flags = get_flags();
-        const auto image = device->CreateImage(name.c_str(),type, format, extent, levels, layers, usage, flags);
+        image = device->CreateImage(name.c_str(),type, format, extent, levels, layers, usage, flags);
         const auto requirements = device->GetRequirements(image);
         const auto property = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
         const auto index = device->GetMemoryIndex(property, requirements.memoryTypeBits);
         BLAST_LOG("Allocating %d bytes [%s]", requirements.size, name.c_str());
-        const auto memory = device->AllocateMemory(requirements.size, index, false);
+        memory = device->AllocateMemory(requirements.size, index, false, name.c_str());
 
         BLAST_ASSERT(VK_SUCCESS == vkBindImageMemory(device->GetDevice(), image, memory, 0));
-
-        this->image = image;
-        this->memory = memory;
       }
 
-      if (interop.first != nullptr && interop.second > 0)
+      const auto get_image_aspect = [](Format format) noexcept -> VkImageAspectFlags
       {
-        BLAST_ASSERT(Size(format, size_x, size_y, size_z, { 0, levels_or_length }) * layers_or_stride == interop.second);
+        switch (format)
+        {
+        case FORMAT_D24_UNORM_S8_UINT:
+        case FORMAT_D32_FLOAT_S8X24_UINT:
+          return VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
 
-        const auto staging_buffer = device->GetStagingBuffer();
-        const auto staging_memory = device->GetStagingMemory();
-        const auto staging_size = device->GetStagingSize();
+        case FORMAT_D16_UNORM:
+        case FORMAT_D32_FLOAT:
+          return VK_IMAGE_ASPECT_DEPTH_BIT;
 
-        BLAST_ASSERT(Size(format, size_x, size_y, size_z, { 0, 1 }) <= staging_size);
+        case FORMAT_UNKNOWN:
+          return 0;
 
+        default:
+          return VK_IMAGE_ASPECT_COLOR_BIT;
+        }
+      };
+
+      {
         VkCommandBufferAllocateInfo allocInfo{};
         allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -322,92 +340,154 @@ namespace RayGene3D
         VkCommandBuffer commandBuffer;
         BLAST_ASSERT(VK_SUCCESS == vkAllocateCommandBuffers(device->GetDevice(), &allocInfo, &commandBuffer));
 
-        auto offset = 0ull;
-        for (size_t i = 0; i < layers_or_stride; ++i)
+        if (interop.first != nullptr && interop.second > 0)
         {
-          for (size_t j = 0; j < levels_or_length; ++j)
+          BLAST_ASSERT(Size(format, size_x, size_y, size_z, { 0, levels_or_length }) * layers_or_stride == interop.second);
+
+          const auto staging_buffer = device->GetStagingBuffer();
+          const auto staging_memory = device->GetStagingMemory();
+          const auto staging_size = device->GetStagingSize();
+
+          BLAST_ASSERT(Size(format, size_x, size_y, size_z, { 0, 1 }) <= staging_size);
+
+          auto offset = 0ull;
+          for (size_t i = 0; i < layers_or_stride; ++i)
           {
-            const auto data = interop.first + offset;
-            const auto size = Size(format, size_x, size_y, size_z, { j, 1 });
-            
-            offset += size;
-
-            uint8_t* mapped = nullptr;
-            BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device->GetDevice(), staging_memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&mapped)));
-            memcpy(mapped, data, size);
-            vkUnmapMemory(device->GetDevice(), staging_memory);
-
-            VkCommandBufferBeginInfo beginInfo{};
-            beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-            beginInfo.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT; // VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            BLAST_ASSERT(VK_SUCCESS == vkBeginCommandBuffer(commandBuffer, &beginInfo));
-
+            for (size_t j = 0; j < levels_or_length; ++j)
             {
-              VkImageMemoryBarrier barrier = {};
-              barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-              barrier.srcAccessMask = 0;
-              barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-              barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-              barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-              barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-              barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-              barrier.image = image;
-              barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-              barrier.subresourceRange.baseMipLevel = j;
-              barrier.subresourceRange.levelCount = 1;
-              barrier.subresourceRange.baseArrayLayer = i;
-              barrier.subresourceRange.layerCount = 1;
-              vkCmdPipelineBarrier(commandBuffer,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                0, nullptr,
-                0, nullptr,
-                1, &barrier);
+              const auto data = interop.first + offset;
+              const auto size = Size(format, size_x, size_y, size_z, { j, 1 });
+
+              offset += size;
+
+              uint8_t* mapped = nullptr;
+              BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device->GetDevice(), staging_memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&mapped)));
+              memcpy(mapped, data, size);
+              vkUnmapMemory(device->GetDevice(), staging_memory);
+
+              VkCommandBufferBeginInfo beginInfo{};
+              beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+              beginInfo.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT; // VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+              BLAST_ASSERT(VK_SUCCESS == vkBeginCommandBuffer(commandBuffer, &beginInfo));
+
+              {
+                VkImageMemoryBarrier barrier = {};
+                barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                barrier.srcAccessMask = 0;
+                barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.image = image;
+                barrier.subresourceRange.aspectMask = get_image_aspect(format);
+                barrier.subresourceRange.baseMipLevel = j;
+                barrier.subresourceRange.levelCount = 1;
+                barrier.subresourceRange.baseArrayLayer = i;
+                barrier.subresourceRange.layerCount = 1;
+                vkCmdPipelineBarrier(commandBuffer,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                  0, nullptr,
+                  0, nullptr,
+                  1, &barrier);
+              }
+
+              VkBufferImageCopy region = {};
+              region.bufferOffset = 0;
+              region.bufferRowLength = 0;
+              region.bufferImageHeight = 0;
+              region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+              region.imageSubresource.mipLevel = j;
+              region.imageSubresource.baseArrayLayer = i;
+              region.imageSubresource.layerCount = 1;
+              region.imageOffset = { 0, 0, 0 };
+              region.imageExtent = { Mip(size_x, j), Mip(size_y, j), Mip(size_z, j) };
+              vkCmdCopyBufferToImage(commandBuffer, staging_buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+
+              {
+                VkImageMemoryBarrier barrier = {};
+                barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+                barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.image = image;
+                barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                barrier.subresourceRange.baseMipLevel = j;
+                barrier.subresourceRange.levelCount = 1;
+                barrier.subresourceRange.baseArrayLayer = i;
+                barrier.subresourceRange.layerCount = 1;
+                vkCmdPipelineBarrier(commandBuffer,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                  0, nullptr,
+                  0, nullptr,
+                  1, &barrier);
+              }
+              BLAST_ASSERT(VK_SUCCESS == vkEndCommandBuffer(commandBuffer));
+
+              VkSubmitInfo submitInfo{};
+              submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+              submitInfo.commandBufferCount = 1;
+              submitInfo.pCommandBuffers = &commandBuffer;
+
+              const auto submitted = vkQueueSubmit(device->GetQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+              if (submitted == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueSubmit-upload");
+              BLAST_ASSERT(submitted == VK_SUCCESS);
+              auto idle = vkQueueWaitIdle(device->GetQueue());
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+              SimulateDeviceLoss(idle, device->GetDevice(), device->GetPresentedFrames(), "vkQueueWaitIdle-upload");
+#endif
+              if (idle == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueWaitIdle-upload");
+              BLAST_ASSERT(idle == VK_SUCCESS);
             }
-
-            VkBufferImageCopy region = {};
-            region.bufferOffset = 0;
-            region.bufferRowLength = 0;
-            region.bufferImageHeight = 0;
-            region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            region.imageSubresource.mipLevel = j;
-            region.imageSubresource.baseArrayLayer = i;
-            region.imageSubresource.layerCount = 1;
-            region.imageOffset = { 0, 0, 0 };
-            region.imageExtent = { Mip(size_x, j), Mip(size_y, j), Mip(size_z, j) };
-            vkCmdCopyBufferToImage(commandBuffer, staging_buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-
-            {
-              VkImageMemoryBarrier barrier = {};
-              barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-              barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-              barrier.dstAccessMask = 0;
-              barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-              barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-              barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-              barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-              barrier.image = image;
-              barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-              barrier.subresourceRange.baseMipLevel = j;
-              barrier.subresourceRange.levelCount = 1;
-              barrier.subresourceRange.baseArrayLayer = i;
-              barrier.subresourceRange.layerCount = 1;
-              vkCmdPipelineBarrier(commandBuffer,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                0, nullptr,
-                0, nullptr,
-                1, &barrier);
-            }
-            BLAST_ASSERT(VK_SUCCESS == vkEndCommandBuffer(commandBuffer));
-
-            VkSubmitInfo submitInfo{};
-            submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-            submitInfo.commandBufferCount = 1;
-            submitInfo.pCommandBuffers = &commandBuffer;
-
-            BLAST_ASSERT(VK_SUCCESS == vkQueueSubmit(device->GetQueue(), 1, &submitInfo, VK_NULL_HANDLE));
-            BLAST_ASSERT(VK_SUCCESS == vkQueueWaitIdle(device->GetQueue()));
           }
+        }
+        else
+        {
+          VkCommandBufferBeginInfo beginInfo{};
+          beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+          beginInfo.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT; // VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+          BLAST_ASSERT(VK_SUCCESS == vkBeginCommandBuffer(commandBuffer, &beginInfo));
+
+          VkImageMemoryBarrier barrier{};
+          barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+          barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+          barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+          barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+          barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+          barrier.srcAccessMask = 0;
+          barrier.dstAccessMask = 0;
+          barrier.image = image;
+          barrier.subresourceRange.aspectMask = get_image_aspect(format);
+          barrier.subresourceRange.baseMipLevel = 0;
+          barrier.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
+          barrier.subresourceRange.baseArrayLayer = 0;
+          barrier.subresourceRange.layerCount = VK_REMAINING_ARRAY_LAYERS;
+          vkCmdPipelineBarrier(commandBuffer,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+            0, nullptr,
+            0, nullptr,
+            1, &barrier);
+
+          BLAST_ASSERT(VK_SUCCESS == vkEndCommandBuffer(commandBuffer));
+
+          VkSubmitInfo submitInfo{};
+          submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+          submitInfo.commandBufferCount = 1;
+          submitInfo.pCommandBuffers = &commandBuffer;
+
+          const auto submitted = vkQueueSubmit(device->GetQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+          if (submitted == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueSubmit-upload");
+          BLAST_ASSERT(submitted == VK_SUCCESS);
+          auto idle = vkQueueWaitIdle(device->GetQueue());
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+          SimulateDeviceLoss(idle, device->GetDevice(), device->GetPresentedFrames(), "vkQueueWaitIdle-upload");
+#endif
+          if (idle == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueWaitIdle-upload");
+          BLAST_ASSERT(idle == VK_SUCCESS);
         }
 
         vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &commandBuffer);
@@ -428,6 +508,9 @@ namespace RayGene3D
 
   void VLKResource::Discard()
   {
+    if (discarded) return;
+    discarded = true;
+
     for (const auto& view : views)
     {
       view->Discard();
@@ -531,8 +614,15 @@ namespace RayGene3D
            submitInfo.commandBufferCount = 1;
            submitInfo.pCommandBuffers = &command_buffer;
 
-           BLAST_ASSERT(VK_SUCCESS == vkQueueSubmit(device->GetQueue(), 1, &submitInfo, VK_NULL_HANDLE));
-           BLAST_ASSERT(VK_SUCCESS == vkQueueWaitIdle(device->GetQueue()));
+           const auto submitted = vkQueueSubmit(device->GetQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+           if (submitted == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueSubmit-upload");
+           BLAST_ASSERT(submitted == VK_SUCCESS);
+           auto idle = vkQueueWaitIdle(device->GetQueue());
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+           SimulateDeviceLoss(idle, device->GetDevice(), device->GetPresentedFrames(), "vkQueueWaitIdle-upload");
+#endif
+           if (idle == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueWaitIdle-upload");
+           BLAST_ASSERT(idle == VK_SUCCESS);
          }
          vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &command_buffer);
 
@@ -645,8 +735,15 @@ namespace RayGene3D
              submitInfo.commandBufferCount = 1;
              submitInfo.pCommandBuffers = &commandBuffer;
 
-             BLAST_ASSERT(VK_SUCCESS == vkQueueSubmit(device->GetQueue(), 1, &submitInfo, VK_NULL_HANDLE));
-             BLAST_ASSERT(VK_SUCCESS == vkQueueWaitIdle(device->GetQueue()));
+             const auto submitted = vkQueueSubmit(device->GetQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+             if (submitted == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueSubmit-upload");
+             BLAST_ASSERT(submitted == VK_SUCCESS);
+             auto idle = vkQueueWaitIdle(device->GetQueue());
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+             SimulateDeviceLoss(idle, device->GetDevice(), device->GetPresentedFrames(), "vkQueueWaitIdle-upload");
+#endif
+             if (idle == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueWaitIdle-upload");
+             BLAST_ASSERT(idle == VK_SUCCESS);
            }
          }
 
@@ -666,10 +763,9 @@ namespace RayGene3D
 
   void* VLKResource::Map()
   {
-    const auto& device = reinterpret_cast<VLKDevice*>(&this->GetDevice())->GetDevice();
-
+    auto& device = static_cast<VLKDevice&>(GetDevice());
     void* data = nullptr;
-    BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &data));
+    BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device.GetDevice(), memory, 0, VK_WHOLE_SIZE, 0, &data));
     return data;
   }
 
@@ -687,7 +783,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    VLKResource::Initialize();
+    InitializeVulkanObject(*this);
   }
 
   VLKResource::VLKResource(const std::string& name,
@@ -697,7 +793,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    VLKResource::Initialize();
+    InitializeVulkanObject(*this);
   }
 
   VLKResource::VLKResource(const std::string& name,
@@ -707,7 +803,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    VLKResource::Initialize();
+    InitializeVulkanObject(*this);
   }
 
   VLKResource::VLKResource(const std::string& name,
@@ -717,7 +813,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    VLKResource::Initialize();
+    InitializeVulkanObject(*this);
   }
 
   VLKResource::~VLKResource()

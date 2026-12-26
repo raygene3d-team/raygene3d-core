@@ -34,7 +34,7 @@ namespace RayGene3D
 {
   class Device;
 
-  class Resource : public Usable
+  class Resource : public Usable, public std::enable_shared_from_this<Resource>
   {
   protected:
     Device& device;

@@ -204,14 +204,14 @@ namespace RayGene3D
     metal_layer.drawableSize = CGSizeMake(extent_x, extent_y);
 
     const std::string device_name = [[device name] UTF8String];
-    const bool ray_tracing_supported = [device supportsRaytracing];
-    const bool mesh_shader_supported = [device supportsFamily:MTLGPUFamilyMetal3];
+    // Metal has no TYPE_TRACING implementation yet.
+    mesh_shader_supported = [device supportsFamily:MTLGPUFamilyMetal3];
 
     name = device_name + " (Metal API)";
 
     BLAST_LOG("Device is created on %s [RT:%s, MS:%s]",
       device_name.c_str(),
-      ray_tracing_supported ? "On" : "Off",
+      GetRayTracingSupported() ? "On" : "Off",
       mesh_shader_supported ? "On" : "Off");
 
     // Debug gate, same switch as Vulkan (VK_LAYER_KHRONOS_validation) and D3D12 (EnableDebugLayer).

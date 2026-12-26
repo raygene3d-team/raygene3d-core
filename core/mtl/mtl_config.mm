@@ -260,11 +260,11 @@ namespace RayGene3D
       spirv_out.assign(module.cbegin(), module.cend());
     }
 #else
-    // Current approach: GLSL still uses shaderc; HLSL uses in-process DXC -spirv
+    // The DXC path accepts HLSL only.
     // (same settings as tools/msl/build_msl.sh: Vulkan 1.2 target, USE_SPIRV/USE_MSL defines).
     if (is_glsl)
     {
-      BLAST_LOG("MSL: GLSL input requires RAYGENE_MSL_LEGACY_SHADERC (-DUSE_DXC_SPIRV_MSL=OFF)");
+      BLAST_LOG("MSL: GLSL input requires configuring CMake with -DRAYGENE_MSL_LEGACY_SHADERC=ON");
       return std::string();
     }
 

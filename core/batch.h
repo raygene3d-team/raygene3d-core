@@ -122,6 +122,8 @@ namespace RayGene3D
     };
 
   protected:
+    // Keep the backing resources alive through view removal in ~Batch().
+    std::vector<std::shared_ptr<Resource>> bound_resources;
     std::vector<Entity> entities;
 
   protected:
@@ -138,6 +140,19 @@ namespace RayGene3D
   protected:
     std::vector<std::shared_ptr<View>> rb_views; //read-only buffers
     std::vector<std::shared_ptr<View>> wb_views; //read-write buffers
+
+    template<class Visitor>
+    void ForEachBoundView(Visitor visit) const
+    {
+      for (const auto& entity : entities)
+      {
+        for (const auto& view : entity.va_views) visit(view);
+        for (const auto& view : entity.ia_views) visit(view);
+        visit(entity.arg_view);
+      }
+      for (const auto* group : { &ub_views, &sb_views, &ri_views, &wi_views, &rb_views, &wb_views })
+        for (const auto& view : *group) visit(view);
+    }
 
   //protected:
   //  std::list<std::shared_ptr<Mesh>> meshes;

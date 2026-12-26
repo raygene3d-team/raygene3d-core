@@ -45,6 +45,7 @@ namespace RayGene3D
 {
   class VLKConfig : public Config
   {
+    bool discarded{ false };
   protected:
     VkShaderModule vert_module{ nullptr };
     VkShaderModule tesc_module{ nullptr };

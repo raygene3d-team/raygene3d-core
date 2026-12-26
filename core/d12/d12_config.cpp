@@ -35,7 +35,6 @@ THE SOFTWARE.
 #pragma comment (lib, "d3d12.lib")
 
 #include <dxc/dxcapi.h>
-#pragma comment (lib, "dxcompiler.lib")
 
 namespace RayGene3D
 {

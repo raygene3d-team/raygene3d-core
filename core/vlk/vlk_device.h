@@ -44,6 +44,19 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
+  // A throwing constructor never runs its own destructor. Roll back while
+  // the object and its parent references are still alive.
+  template<class T>
+  void InitializeVulkanObject(T& object)
+  {
+    try { object.Initialize(); }
+    catch (...)
+    {
+      object.Discard();
+      throw;
+    }
+  }
+
   class VLKDevice : public Device
   {
   protected:
@@ -54,6 +67,8 @@ namespace RayGene3D
     VkPhysicalDeviceFeatures features{};
     VkPhysicalDeviceMemoryProperties memory{};
     
+    bool allow_ray_tracing{ true };
+    bool allow_mesh_shaders{ true };
     bool ray_tracing_supported{ false };
     bool ray_query_supported{ false };
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR ray_tracing_properties{};
@@ -68,6 +83,7 @@ namespace RayGene3D
 
     VkCommandPool command_pool{ nullptr };
     VkCommandBuffer command_buffer{ nullptr };
+    std::vector<VkImageMemoryBarrier> initial_storage_layouts;
 
     VkSurfaceKHR surface{ nullptr };
     VkSwapchainKHR swapchain{ nullptr };
@@ -78,6 +94,7 @@ namespace RayGene3D
     VkSemaphore renderFinishedSemaphore{ nullptr };
     VkFence fence{ nullptr };
 
+    bool debug_utils_enabled{ false };
     VkDebugUtilsMessengerEXT messenger{ nullptr };
     PFN_vkSetDebugUtilsObjectNameEXT vkSetDebugUtilsObjectNameEXT{ nullptr };
 
@@ -170,7 +187,7 @@ namespace RayGene3D
     VkMemoryRequirements GetRequirements(VkBuffer buffer) const;
     VkMemoryRequirements GetRequirements(VkImage image) const;
     VkDeviceMemory AllocateMemory(VkDeviceSize size, uint32_t index,
-      bool addressable = false) const;
+      bool addressable = false, const char* owner = nullptr) const;
 
   //public:
   //  void* MapMemory(VkDeviceMemory memory) const;
@@ -185,11 +202,17 @@ namespace RayGene3D
     VkQueue GetQueue() const { return queue; }
 
   public:
-    bool GetRayTracingSupported() const { return ray_tracing_supported; }
+    // Set before Initialize(). This can only restrict advertised capabilities.
+    void SetOptionalFeatures(bool ray_tracing, bool mesh_shaders)
+    {
+      allow_ray_tracing = ray_tracing;
+      allow_mesh_shaders = mesh_shaders;
+    }
+    bool GetRayTracingSupported() const override { return ray_tracing_supported; }
     const VkPhysicalDeviceRayTracingPipelinePropertiesKHR& GetTracingProperties() const { return  ray_tracing_properties; }
 
   public:
-    bool GetMeshShaderSupported() const { return mesh_shader_supported; }
+    bool GetMeshShaderSupported() const override { return mesh_shader_supported; }
     const VkPhysicalDeviceMeshShaderPropertiesEXT& GetMeshShaderProperties() const { return  mesh_shader_properties; }
 
   protected:
@@ -199,7 +222,9 @@ namespace RayGene3D
     void DestroySurface();
     void CreateDevice();
     void DestroyDevice();
-    void CreateSwapchain();
+    mutable bool device_lost{ false };
+    bool recreate_swapchain{ false };
+    bool CreateSwapchain();
     void DestroySwapchain();
     void CreatePool();
     void DestroyPool();
@@ -213,6 +238,8 @@ namespace RayGene3D
     void DestroyScratch();
 
   public:
+    [[noreturn]] void DeviceLost(const char* operation) const;
+    bool PrepareFrame(uint32_t width, uint32_t height) override;
     void Initialize() override;
     void Use() override;
     void Discard() override;

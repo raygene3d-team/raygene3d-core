@@ -240,12 +240,9 @@ namespace RayGene3D
 
     D3D12_CLEAR_VALUE clear_value = {};
     clear_value.Format = get_format();
-    clear_value.Color[0] = 0.0f;
-    clear_value.Color[1] = 0.0f;
-    clear_value.Color[2] = 0.0f;
-    clear_value.Color[3] = 0.0f;
-    clear_value.DepthStencil.Depth = 1.0f;
-    clear_value.DepthStencil.Stencil = 0;
+    // Color and DepthStencil share a union. Zero is the geometry pass color.
+    if (usage & USAGE_DEPTH_STENCIL)
+      clear_value.DepthStencil.Depth = 1.0f;
 
     auto clear_apply = (usage & USAGE_RENDER_TARGET) | (usage & USAGE_DEPTH_STENCIL);
 

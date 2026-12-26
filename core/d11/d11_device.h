@@ -99,6 +99,7 @@ namespace RayGene3D
     ID3D11DeviceContext* GetContext() const { return context; }
 
   public:
+    bool PrepareFrame(uint32_t width, uint32_t height) override;
     void Initialize() override;
     void Use() override;
     void Discard() override;

@@ -40,6 +40,9 @@ THE SOFTWARE.
 #pragma comment (lib, "dxgi.lib")
 #pragma comment (lib, "d3d12.lib")
 
+#include <d3d12sdklayers.h>
+#include "../d3d_debug.h"
+
 namespace RayGene3D
 {
   void D12Device::Initialize()
@@ -50,12 +53,7 @@ namespace RayGene3D
       return;
     }
 
-    uint32_t dxgi_flags = 0;
-#ifdef _DEBUG
-    dxgi_flags |= DXGI_CREATE_FACTORY_DEBUG;
-#endif
-
-    BLAST_ASSERT(S_OK == CreateDXGIFactory2(dxgi_flags, IID_PPV_ARGS(&factory)));
+    BLAST_ASSERT(S_OK == CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
 
     BLAST_ASSERT(S_OK == factory->EnumAdapters(ordinal, &adapter));
 
@@ -68,8 +66,13 @@ namespace RayGene3D
 
     if (debug)
     {
-      BLAST_ASSERT(S_OK == D3D12GetDebugInterface(IID_PPV_ARGS(&d3d12_debug)));
-      d3d12_debug->EnableDebugLayer();
+      if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&d3d12_debug))))
+        d3d12_debug->EnableDebugLayer();
+      else
+      {
+        BLAST_LOG("D3D debug layer unavailable, continuing without validation");
+        debug = false;
+      }
     }
 
     BLAST_ASSERT(S_OK == D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device)));
@@ -92,15 +95,15 @@ namespace RayGene3D
     // Check support for Ray Tracing
     {
       D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
-      BLAST_ASSERT(S_OK == device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options)));
-      ray_tracing_supported = options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+      ray_tracing_supported = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
+        options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
     }
 
     // Check support for Mesh Shader
     {
       D3D12_FEATURE_DATA_D3D12_OPTIONS7 options = {};
-      BLAST_ASSERT(S_OK == device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options, sizeof(options)));
-      mesh_shader_supported = options.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED;
+      mesh_shader_supported = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options, sizeof(options))) &&
+        options.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED;
     }
 
     BLAST_ASSERT(S_OK == device->CreateFence(fence_value, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
@@ -164,7 +167,12 @@ namespace RayGene3D
       swapchain_desc.OutputWindow = reinterpret_cast<HWND>(window);
       swapchain_desc.Windowed = true;
       swapchain_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-      swapchain_desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+      Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
+      BOOL tearing = FALSE;
+      if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(factory5.GetAddressOf()))) &&
+          SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))))
+        allow_tearing = tearing != FALSE;
+      swapchain_desc.Flags = allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
 
       //IDXGIDevice* dxgi_device = nullptr;
       //BLAST_ASSERT(S_OK == device->QueryInterface(IID_PPV_ARGS(&dxgi_device)));
@@ -175,8 +183,9 @@ namespace RayGene3D
       //IDXGIFactory* dxgi_factory = nullptr;
       //BLAST_ASSERT(S_OK == dxgi_adapter->GetParent(IID_PPV_ARGS(&dxgi_factory)));
 
-      HRESULT res = factory->CreateSwapChain(command_queue, &swapchain_desc, &swapchain);
-      BLAST_ASSERT(S_OK == res);
+      Microsoft::WRL::ComPtr<IDXGISwapChain> chain;
+      BLAST_ASSERT(S_OK == factory->CreateSwapChain(command_queue, &swapchain_desc, chain.GetAddressOf()));
+      BLAST_ASSERT(S_OK == chain->QueryInterface(IID_PPV_ARGS(&swapchain)));
 
       back_buffers.resize(swapchain_desc.BufferCount);
       for (size_t i = 0; i < back_buffers.size(); ++i)
@@ -272,6 +281,33 @@ namespace RayGene3D
   }
 
 
+  bool D12Device::WaitForIdle()
+  {
+    return SUCCEEDED(command_queue->Signal(fence, ++fence_value)) &&
+      SUCCEEDED(fence->SetEventOnCompletion(fence_value, fence_event)) &&
+      WaitForSingleObject(fence_event, INFINITE) == WAIT_OBJECT_0;
+  }
+
+  bool D12Device::PrepareFrame(uint32_t width, uint32_t height)
+  {
+    if (!width || !height) return false;
+    if (width == extent_x && height == extent_y) return true;
+    BLAST_ASSERT(WaitForIdle());
+    for (auto& buffer : back_buffers)
+    {
+      buffer->Release();
+      buffer = nullptr;
+    }
+    BLAST_ASSERT(S_OK == swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
+    for (UINT i = 0; i < back_buffers.size(); ++i)
+      BLAST_ASSERT(S_OK == swapchain->GetBuffer(i, IID_PPV_ARGS(&back_buffers[i])));
+    DXGI_SWAP_CHAIN_DESC desc{};
+    BLAST_ASSERT(S_OK == swapchain->GetDesc(&desc));
+    extent_x = desc.BufferDesc.Width;
+    extent_y = desc.BufferDesc.Height;
+    return true;
+  }
+
   void D12Device::Use()
   {
     //for (auto& frame : frames)
@@ -347,7 +383,7 @@ namespace RayGene3D
 
       BLAST_ASSERT(S_OK == command_list->Reset(command_allocator, nullptr));
 
-      const auto back_buffer = back_buffers[(current_index++) % 3];
+      const auto back_buffer = back_buffers[swapchain->GetCurrentBackBufferIndex()];
 
       auto screen_buffer = reinterpret_cast<D12Resource*>(screen.get())->GetResource();
       
@@ -411,23 +447,33 @@ namespace RayGene3D
 
     if (swapchain)
     {
-      swapchain->Present(0, DXGI_PRESENT_ALLOW_TEARING);
+      const auto result = swapchain->Present(0, allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+      if (debug && device) LogD3DMessages<ID3D12InfoQueue, D3D12_MESSAGE>(device);
+      if (FAILED(result))
+      {
+        BLAST_LOG("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
+        throw std::runtime_error("DXGI presentation failed");
+      }
+      if (result == S_OK) ++presented_frames;
     }
-    
   }
-
 
   void D12Device::Discard()
   {
-    //for (auto& pass : passes)
-    //{
-    //  if (pass) { pass->Discard(); }
-    //}
-
-    //for (auto& resource : resources)
-    //{
-    //  if (resource) { resource->Discard(); }
-    
+    // Present queues work after the per-frame fence. Drain it before releasing DXGI buffers.
+    if (command_queue && fence && fence_event && !WaitForIdle())
+      BLAST_LOG("D3D error waiting for the presentation queue at shutdown");
+    passes.clear();
+    screen.reset();
+    resources.clear();
+    for (auto* buffer : back_buffers)
+      if (buffer) buffer->Release();
+    back_buffers.clear();
+    if (fence_event)
+    {
+      CloseHandle(fence_event);
+      fence_event = nullptr;
+    }
 
     if (sampler_heap)
     {
@@ -495,6 +541,7 @@ namespace RayGene3D
       fence = nullptr;
     }
 
+    if (debug && device) LogD3DMessages<ID3D12InfoQueue, D3D12_MESSAGE>(device);
     if (device)
     {
       device->Release();
@@ -507,15 +554,7 @@ namespace RayGene3D
       d3d12_debug = nullptr;
     }
     
-    //for (auto& back_buffer : back_buffers)
-    //{
-    //  if (back_buffer)
-    //  {
-    //    back_buffer->Release();
-    //    back_buffer = nullptr;
-    //  }
-    //}
-    //back_buffers.clear();
+
 
     if (swapchain)
     {
@@ -536,9 +575,8 @@ namespace RayGene3D
     }
 
 
-    if (debug)
+    if (debug && SUCCEEDED(DXGIGetDebugInterface1(0, IID_PPV_ARGS(&dxgi_debug))))
     {
-      BLAST_ASSERT(S_OK == DXGIGetDebugInterface1(0, IID_PPV_ARGS(&dxgi_debug)));
       dxgi_debug->ReportLiveObjects(DXGI_DEBUG_ALL, DXGI_DEBUG_RLO_SUMMARY);
     }
 

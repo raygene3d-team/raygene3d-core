@@ -147,21 +147,29 @@ namespace RayGene3D
       }
     };
 
-    const auto get_aspect = [this]()
+    const auto get_aspect = [this]() noexcept -> VkImageAspectFlags
     {
-      const auto* resource = reinterpret_cast<VLKResource*>(&this->GetResource());
+      const auto format = GetResource().GetFormat();
 
-      const auto format = resource->GetFormat();
-
-      switch (usage)
+      switch (format)
       {
-        default: break; // remaining usages fall back to the return below
-      case USAGE_UNORDERED_ACCESS: return format == FORMAT_D32_FLOAT || format == FORMAT_D16_UNORM ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-      case USAGE_SHADER_RESOURCE: return format == FORMAT_D32_FLOAT || format == FORMAT_D16_UNORM ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-      case USAGE_RENDER_TARGET: return VK_IMAGE_ASPECT_COLOR_BIT;
-      case USAGE_DEPTH_STENCIL: return VK_IMAGE_ASPECT_DEPTH_BIT;
+      case FORMAT_D24_UNORM_S8_UINT:
+      case FORMAT_D32_FLOAT_S8X24_UINT:
+        return bind == BIND_DEPTH_ONLY ? VK_IMAGE_ASPECT_DEPTH_BIT
+             : bind == BIND_STENCIL_ONLY ? VK_IMAGE_ASPECT_STENCIL_BIT
+             : VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+
+
+      case FORMAT_D16_UNORM:
+      case FORMAT_D32_FLOAT:
+        return VK_IMAGE_ASPECT_DEPTH_BIT;
+
+      case FORMAT_UNKNOWN:
+        return 0;
+
+      default:
+        return VK_IMAGE_ASPECT_COLOR_BIT;
       }
-      return VK_IMAGE_ASPECT_FLAG_BITS_MAX_ENUM;
     };
 
     auto image = resource->GetImage();
@@ -211,20 +219,12 @@ namespace RayGene3D
 
   void VLKView::Discard()
   {
+    if (!view) return;
     auto* resource = reinterpret_cast<VLKResource*>(&this->GetResource());
     auto* device = reinterpret_cast<VLKDevice*>(&resource->GetDevice());
 
-    //if (buffer_view)
-    //{
-    //  vkDestroyBufferView(device->GetDevice(), buffer_view, nullptr);
-    //  buffer_view = nullptr;
-    //}
-
-    if (view)
-    {
-      vkDestroyImageView(device->GetDevice(), view, nullptr);
-      view = nullptr;
-    }
+    vkDestroyImageView(device->GetDevice(), view, nullptr);
+    view = nullptr;
   }
 
   VLKView::VLKView(const std::string& name,

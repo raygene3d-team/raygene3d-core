@@ -1,155 +1,104 @@
-# Vulkan SDK (Vulkan, shaderc): located by find_package.
-find_package(Vulkan REQUIRED COMPONENTS shaderc_combined dxc)
-
 set(NAME raygene3d)
+set(available VULKAN)
+if(WIN32)
+  list(APPEND available DX11 DX12)
+elseif(APPLE)
+  list(APPEND available METAL)
+endif()
 
-set(CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/core)
-set(CORE_SOURCE
-  ${CORE_DIR}/batch.h
-  ${CORE_DIR}/batch.cpp
-  ${CORE_DIR}/config.h
-  ${CORE_DIR}/config.cpp
-  ${CORE_DIR}/device.h
-  ${CORE_DIR}/device.cpp
-  ${CORE_DIR}/factory.h
-  ${CORE_DIR}/factory.cpp
-  ${CORE_DIR}/pass.h
-  ${CORE_DIR}/pass.cpp
-  ${CORE_DIR}/resource.h
-  ${CORE_DIR}/resource.cpp
-  ${CORE_DIR}/view.h
-  ${CORE_DIR}/view.cpp
-)
-set(CORE_D11_DIR ${CORE_DIR}/d11)
-set(CORE_D11_SOURCE
-  ${CORE_D11_DIR}/d11_batch.h
-  ${CORE_D11_DIR}/d11_batch.cpp
-  ${CORE_D11_DIR}/d11_config.h
-  ${CORE_D11_DIR}/d11_config.cpp
-  ${CORE_D11_DIR}/d11_device.h
-  ${CORE_D11_DIR}/d11_device.cpp
-  ${CORE_D11_DIR}/d11_factory.h
-  ${CORE_D11_DIR}/d11_factory.cpp
-  ${CORE_D11_DIR}/d11_pass.h
-  ${CORE_D11_DIR}/d11_pass.cpp
-  ${CORE_D11_DIR}/d11_resource.h
-  ${CORE_D11_DIR}/d11_resource.cpp
-  ${CORE_D11_DIR}/d11_view.h
-  ${CORE_D11_DIR}/d11_view.cpp
-)
-set(CORE_D12_DIR ${CORE_DIR}/d12)
-set(CORE_D12_SOURCE
-  ${CORE_D12_DIR}/d12_batch.h
-  ${CORE_D12_DIR}/d12_batch.cpp
-  ${CORE_D12_DIR}/d12_config.h
-  ${CORE_D12_DIR}/d12_config.cpp
-  ${CORE_D12_DIR}/d12_device.h
-  ${CORE_D12_DIR}/d12_device.cpp
-  ${CORE_D12_DIR}/d12_factory.h
-  ${CORE_D12_DIR}/d12_factory.cpp
-  ${CORE_D12_DIR}/d12_pass.h
-  ${CORE_D12_DIR}/d12_pass.cpp
-  ${CORE_D12_DIR}/d12_resource.h
-  ${CORE_D12_DIR}/d12_resource.cpp
-  ${CORE_D12_DIR}/d12_view.h
-  ${CORE_D12_DIR}/d12_view.cpp
-)
-set(CORE_MTL_DIR ${CORE_DIR}/mtl)
-set(CORE_MTL_SOURCE
-  ${CORE_MTL_DIR}/mtl_batch.h
-  ${CORE_MTL_DIR}/mtl_batch.mm
-  ${CORE_MTL_DIR}/mtl_config.h
-  ${CORE_MTL_DIR}/mtl_config.mm
-  ${CORE_MTL_DIR}/mtl_device.h
-  ${CORE_MTL_DIR}/mtl_device.mm
-  ${CORE_MTL_DIR}/mtl_factory.h
-  ${CORE_MTL_DIR}/mtl_factory.mm
-  ${CORE_MTL_DIR}/mtl_dxil.h
-  ${CORE_MTL_DIR}/mtl_dxil.mm
-  ${CORE_MTL_DIR}/mtl_pass.h
-  ${CORE_MTL_DIR}/mtl_pass.mm
-  ${CORE_MTL_DIR}/mtl_resource.h
-  ${CORE_MTL_DIR}/mtl_resource.mm
-  ${CORE_MTL_DIR}/mtl_view.h
-  ${CORE_MTL_DIR}/mtl_view.mm
-)
-set(CORE_VLK_DIR ${CORE_DIR}/vlk)
-set(CORE_VLK_SOURCE
-  ${CORE_VLK_DIR}/vlk_batch.h
-  ${CORE_VLK_DIR}/vlk_batch.cpp
-  ${CORE_VLK_DIR}/vlk_config.h
-  ${CORE_VLK_DIR}/vlk_config.cpp
-  ${CORE_VLK_DIR}/vlk_device.h
-  ${CORE_VLK_DIR}/vlk_device.cpp
-  ${CORE_VLK_DIR}/vlk_factory.h
-  ${CORE_VLK_DIR}/vlk_factory.cpp
-  ${CORE_VLK_DIR}/vlk_pass.h
-  ${CORE_VLK_DIR}/vlk_pass.cpp
-  ${CORE_VLK_DIR}/vlk_resource.h
-  ${CORE_VLK_DIR}/vlk_resource.cpp
-  ${CORE_VLK_DIR}/vlk_view.h
-  ${CORE_VLK_DIR}/vlk_view.cpp
-)
+set(RAYGENE_BACKENDS "${available}" CACHE STRING "Graphics backends, separated by semicolons")
+if(NOT RAYGENE_BACKENDS)
+  message(FATAL_ERROR "Select at least one backend from ${available}")
+endif()
+foreach(api IN LISTS RAYGENE_BACKENDS)
+  if(NOT api IN_LIST available)
+    message(FATAL_ERROR "Unsupported backend '${api}' for ${CMAKE_SYSTEM_NAME}. Choose from ${available}")
+  endif()
+endforeach()
 
-IF(WIN32)
-set(SOURCE core.h core.cpp
-	${CORE_SOURCE}
-	${CORE_D11_SOURCE}
-	${CORE_D12_SOURCE}
-	${CORE_VLK_SOURCE}
-)
-ELSEIF(APPLE)
-set(SOURCE core.h core.cpp
-	${CORE_SOURCE}
-	${CORE_MTL_SOURCE}
-	${CORE_VLK_SOURCE}
-)
-ELSE(WIN32)
-set(SOURCE core.h core.cpp
-	${CORE_SOURCE}
-	${CORE_VLK_SOURCE}
-)
-ENDIF(WIN32)
+add_library(${NAME}-core STATIC core.cpp core.h)
+target_include_directories(${NAME}-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../3rdparty")
 
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SOURCE})
+# Each backend implements the same seven core interfaces.
+function(add_core_sources group prefix extension)
+  foreach(part IN ITEMS batch config device factory pass resource view)
+    set(file core/${prefix}${part})
+    target_sources(${NAME}-core PRIVATE ${file}.h ${file}.${extension})
+    if(extension STREQUAL "cpp")
+      set_source_files_properties(${file}.cpp PROPERTIES UNITY_GROUP ${group})
+    endif()
+  endforeach()
+endfunction()
 
-add_library(${NAME}-core STATIC ${SOURCE})
+add_core_sources(core "" cpp)
+if(VULKAN IN_LIST RAYGENE_BACKENDS)
+  add_core_sources(vlk vlk/vlk_ cpp)
+  target_sources(${NAME}-core PRIVATE core/vlk/vlk_fault.h)
+endif()
+if(DX11 IN_LIST RAYGENE_BACKENDS)
+  add_core_sources(d11 d11/d11_ cpp)
+endif()
+if(DX12 IN_LIST RAYGENE_BACKENDS)
+  add_core_sources(d12 d12/d12_ cpp)
+endif()
+if(METAL IN_LIST RAYGENE_BACKENDS)
+  add_core_sources(mtl mtl/mtl_ mm)
+  option(RAYGENE_MSL_LEGACY_SHADERC "Use shaderc instead of DXC for Metal shader translation" OFF)
+  if(NOT RAYGENE_MSL_LEGACY_SHADERC)
+    target_sources(${NAME}-core PRIVATE core/mtl/mtl_dxil.h core/mtl/mtl_dxil.mm)
+  endif()
+endif()
 
-target_include_directories(${NAME}-core PUBLIC
-  ${CMAKE_CURRENT_SOURCE_DIR}/../3rdparty
-)
+get_target_property(sources ${NAME}-core SOURCES)
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${sources})
 
-target_include_directories(${NAME}-core PRIVATE
-  ${Vulkan_INCLUDE_DIR}
-)
+foreach(backend IN LISTS RAYGENE_BACKENDS)
+  target_compile_definitions(${NAME}-core PRIVATE RAYGENE_ENABLE_${backend}=1)
+endforeach()
 
-target_link_libraries(${NAME}-core PUBLIC
-  Vulkan::Vulkan
-  Vulkan::shaderc_combined
-  Vulkan::dxc_lib
-)
+if(VULKAN IN_LIST RAYGENE_BACKENDS)
+  find_package(Vulkan REQUIRED COMPONENTS dxc GLOBAL)
+  if(NOT TARGET Vulkan::dxc_lib)
+    message(FATAL_ERROR "The Vulkan SDK must include the DXC library (dxcompiler).")
+  endif()
+  if(WIN32)
+    set_property(TARGET Vulkan::dxc_lib PROPERTY MAP_IMPORTED_CONFIG_DEBUG Release)
+    set(RAYGENE_DXC_LIBRARY "${Vulkan_dxc_LIBRARY}" PARENT_SCOPE)
+  endif()
+  target_link_libraries(${NAME}-core PRIVATE Vulkan::Vulkan Vulkan::dxc_lib)
+elseif(DX12 IN_LIST RAYGENE_BACKENDS OR (METAL IN_LIST RAYGENE_BACKENDS AND NOT RAYGENE_MSL_LEGACY_SHADERC))
+  # DXC can be installed separately from the Vulkan loader.
+  find_path(RAYGENE_DXC_INCLUDE_DIR dxc/dxcapi.h HINTS "$ENV{VULKAN_SDK}/include" REQUIRED)
+  find_library(RAYGENE_DXC_STANDALONE_LIBRARY dxcompiler HINTS "$ENV{VULKAN_SDK}/lib" REQUIRED)
+  target_include_directories(${NAME}-core PRIVATE "${RAYGENE_DXC_INCLUDE_DIR}")
+  target_link_libraries(${NAME}-core PRIVATE "${RAYGENE_DXC_STANDALONE_LIBRARY}")
+  set(RAYGENE_DXC_LIBRARY "${RAYGENE_DXC_STANDALONE_LIBRARY}" PARENT_SCOPE)
+endif()
 
+if(METAL IN_LIST RAYGENE_BACKENDS)
+  if(RAYGENE_MSL_LEGACY_SHADERC)
+    target_compile_definitions(${NAME}-core PRIVATE RAYGENE_MSL_LEGACY_SHADERC=1)
+    find_path(SHADERC_INCLUDE_DIR shaderc/shaderc.hpp HINTS "$ENV{VULKAN_SDK}/include" REQUIRED)
+    find_library(SHADERC_LIBRARY shaderc_combined HINTS "$ENV{VULKAN_SDK}/lib" REQUIRED)
+    target_include_directories(${NAME}-core PRIVATE "${SHADERC_INCLUDE_DIR}")
+    target_link_libraries(${NAME}-core PRIVATE "${SHADERC_LIBRARY}")
+  endif()
 
-# Metal backend (Apple only): Objective-C++ (.mm) sources and SPIRV-Cross MSL translation.
-if(APPLE)
-  # SPIRV-Cross archives are linked directly from /usr/local/lib (not found via find_package); DXC comes from the Vulkan SDK.
-  # Order matters for static libraries: msl -> glsl -> core, hlsl and cpp -> glsl.
+  # Some SDKs ship SPIRV-Cross archives without CMake package files.
+  find_path(SPIRV_CROSS_INCLUDE_DIR spirv_cross/spirv_msl.hpp
+    HINTS "$ENV{VULKAN_SDK}/include" REQUIRED)
+  get_filename_component(spirv_cross_prefix "${SPIRV_CROSS_INCLUDE_DIR}" DIRECTORY)
+  target_include_directories(${NAME}-core PRIVATE "${SPIRV_CROSS_INCLUDE_DIR}")
+  # Static link order follows the MSL -> GLSL -> core dependencies.
+  foreach(component IN ITEMS msl glsl core)
+    find_library(SPIRV_CROSS_${component}_LIBRARY NAMES spirv-cross-${component}
+      HINTS "${spirv_cross_prefix}/lib" REQUIRED)
+    target_link_libraries(${NAME}-core PRIVATE "${SPIRV_CROSS_${component}_LIBRARY}")
+  endforeach()
+
   target_link_libraries(${NAME}-core PRIVATE
-    /usr/local/lib/libspirv-cross-msl.a
-    /usr/local/lib/libspirv-cross-glsl.a
-    /usr/local/lib/libspirv-cross-hlsl.a
-    /usr/local/lib/libspirv-cross-cpp.a
-    /usr/local/lib/libspirv-cross-core.a
-    $ENV{VULKAN_SDK}/lib/libdxcompiler.dylib
     "$<LINK_LIBRARY:FRAMEWORK,Metal>"
     "$<LINK_LIBRARY:FRAMEWORK,QuartzCore>"
     "$<LINK_LIBRARY:FRAMEWORK,Foundation>"
-  )
-endif()
-
-# Linux: vlk_config.cpp calls DxcCreateInstance (dxcompiler), which is shipped in the Vulkan SDK.
-if(NOT WIN32 AND NOT APPLE)
-  target_link_libraries(${NAME}-core PRIVATE
-    $ENV{VULKAN_SDK}/lib/libdxcompiler.so
   )
 endif()

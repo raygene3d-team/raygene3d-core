@@ -32,7 +32,7 @@ THE SOFTWARE.
 #include "d12_resource.h"
 #include "d12_pass.h"
 
-#include <dxgi1_3.h>
+#include <dxgi1_5.h>
 #include <d3d12.h>
 #include "dxgidebug.h"
 
@@ -72,14 +72,15 @@ namespace RayGene3D
     IDXGIFactory* factory{ nullptr };
     IDXGIAdapter* adapter{ nullptr };
     IDXGIDebug* dxgi_debug{ nullptr };
-    IDXGISwapChain* swapchain{ nullptr };
+    bool allow_tearing{ false };
+    IDXGISwapChain3* swapchain{ nullptr };
     std::vector<ID3D12Resource*> back_buffers;  
 
     ID3D12Resource* screen_buffer{ nullptr };
     ID3D12Resource* staging_buffer{ nullptr };
     ID3D12Resource* scratch_buffer{ nullptr };
 
-    uint32_t current_index = 0;
+
 
   protected:
     ID3D12DescriptorHeap* sampler_heap{ nullptr };
@@ -181,8 +182,8 @@ namespace RayGene3D
     ID3D12Resource* GetScratchBuffer() const { return scratch_buffer; }
 
   public:
-    bool GetRayTracingSupported() const { return ray_tracing_supported; }
-    bool GetMeshShaderSupported() const { return mesh_shader_supported; }
+    bool GetRayTracingSupported() const override { return ray_tracing_supported; }
+    bool GetMeshShaderSupported() const override { return mesh_shader_supported; }
 
   //public:
   //  ID3D12Device5* GetRayTracingDevice() const { return ray_tracing_device; }
@@ -242,6 +243,8 @@ namespace RayGene3D
     }
 
   public:
+    bool WaitForIdle();
+    bool PrepareFrame(uint32_t width, uint32_t height) override;
     void Initialize() override;
     void Use() override;
     void Discard() override;

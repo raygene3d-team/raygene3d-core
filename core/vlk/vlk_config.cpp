@@ -29,20 +29,32 @@ THE SOFTWARE.
 
 #include "vlk_config.h"
 #include "vlk_device.h"
+#include "vlk_fault.h"
 
 #include <dxc/dxcapi.h>
 #include <filesystem>
+#include <cstdlib>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
 
 
 namespace RayGene3D
 {
-  // DXC include handler: resolves #include relative to the shader root (path) and the including file's folder,
-  // mirroring the former shaderc VLKIncluder. Loaded contents are kept alive until the compile call returns.
+  // Own the reference returned by DXC on all platforms, including error paths.
+  struct DxcRelease
+  {
+    void operator()(IUnknown* object) const noexcept { object->Release(); }
+  };
+
+  template<class T>
+  using DxcOwner = std::unique_ptr<T, DxcRelease>;
+
+  // DXC resolves include paths using the shader root and source directory below.
   class VLKDxcIncludeHandler : public IDxcIncludeHandler
   {
     IDxcUtils* utils{ nullptr };
     std::string root;
-    std::vector<std::string> loaded;
     ULONG refs{ 1 };
 
   public:
@@ -51,6 +63,7 @@ namespace RayGene3D
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override
     {
+      if (!object) return E_POINTER;
       if (riid == __uuidof(IDxcIncludeHandler) || riid == __uuidof(IUnknown))
       {
         *object = static_cast<IDxcIncludeHandler*>(this);
@@ -65,26 +78,30 @@ namespace RayGene3D
 
     HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR file_name, IDxcBlob** included_source) override
     {
-      const std::filesystem::path requested = std::filesystem::path(file_name);
-      const std::filesystem::path candidates[] = { std::filesystem::path(root) / requested, requested };
-
-      for (const auto& candidate : candidates)
-      {
-        const auto normal = candidate.lexically_normal();
-        std::ifstream stream(normal, std::ios::binary);
-        if (!stream) continue;
-
-        std::stringstream ss;
-        ss << stream.rdbuf();
-        loaded.push_back(ss.str());
-
-        IDxcBlobEncoding* blob{ nullptr };
-        BLAST_ASSERT(S_OK == utils->CreateBlob(loaded.back().data(), uint32_t(loaded.back().size()), DXC_CP_UTF8, &blob));
-        *included_source = blob;
-        return S_OK;
-      }
-
+      if (!included_source) return E_POINTER;
       *included_source = nullptr;
+      if (!file_name) return E_INVALIDARG;
+      try
+      {
+        const std::filesystem::path requested(file_name);
+        for (const auto& candidate : { std::filesystem::path(root) / requested, requested })
+        {
+          std::ifstream stream(candidate.lexically_normal(), std::ios::binary);
+          if (!stream) continue;
+          std::stringstream contents;
+          contents << stream.rdbuf();
+          const auto data = contents.str();
+          if (stream.bad() || data.size() > UINT32_MAX) return E_FAIL;
+          // CreateBlob copies the bytes and transfers its reference to DXC.
+          IDxcBlobEncoding* blob = nullptr;
+          const auto hr = utils->CreateBlob(data.data(), uint32_t(data.size()), DXC_CP_UTF8, &blob);
+          if (FAILED(hr)) return hr;
+          *included_source = blob;
+          return S_OK;
+        }
+      }
+      catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+      catch (...) { return E_FAIL; } // Never unwind through the COM callback.
       return E_FAIL;
     }
   };
@@ -92,16 +109,6 @@ namespace RayGene3D
   static void CompileVLK(const char* name, std::string& source, const std::string& path, const std::string& file,
     const char* target, const std::map<std::string, std::string>& defines, std::vector<char>& bytecode)
   {   
-    if (source.empty())
-    {
-      std::fstream fs;
-      fs.open(path + file, std::fstream::in);
-      std::stringstream ss;
-      ss << fs.rdbuf();
-      fs.close();
-      source = ss.str();
-    }
-
     // Stage table: DXC profile, entry point (nullptr = library target, entry resolved by SPIR-V name), stage define.
     // Vertex-like stages (VS/DS/GS/MS) get -fvk-invert-y to match the former shaderc SetInvertY behavior.
     // Mesh output is the last pre-rasterization stage, so it must be inverted too (observed Y-flip without it).
@@ -137,15 +144,31 @@ namespace RayGene3D
     {
       if (strcmp(item.target, target) == 0) { desc = &item; break; }
     }
-    if (!desc)
+    if (!desc) throw std::invalid_argument(std::string("Unsupported Vulkan shader stage: ") + target);
+
+    auto filename = file.empty() ? std::string("<inline>") : path + file;
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+    const auto* fault = std::getenv("RAYGENE_VULKAN_FAIL_AT");
+    const std::string_view test = fault ? fault : "";
+    if (test == "shader-file" && std::string_view(name) == "render_3d_present_config")
+      filename = path + "raygene_missing_test_shader.hlsl";
+#endif
+    const auto context = std::string("DXC [") + name + "] " + filename + " stage " + target +
+      " (" + desc->profile + ", " + (desc->entry ? desc->entry : "library") + ")";
+    if (source.empty())
     {
-      BLAST_LOG("VLK: unsupported shader stage '%s' for '%s'", target, name);
-      return;
+      std::ifstream input(filename, std::ios::binary);
+      if (!input) throw std::runtime_error(context + ": cannot open shader file");
+      std::stringstream text;
+      text << input.rdbuf();
+      source = text.str();
+      if (input.bad() || source.empty()) throw std::runtime_error(context + ": unreadable or empty shader");
     }
 
     const auto to_wide = [](const std::string& str) { return std::filesystem::path(str).wstring(); };
 
     std::vector<std::wstring> arguments;
+    if (!file.empty()) arguments.push_back(to_wide(filename));
     arguments.push_back(L"-spirv");
     arguments.push_back(L"-fspv-target-env=vulkan1.2");
     arguments.push_back(L"-O3");
@@ -171,49 +194,61 @@ namespace RayGene3D
     for (const auto& argument : arguments) argument_ptrs.push_back(argument.c_str());
 
 
-    IDxcUtils* utils{ nullptr };
-    BLAST_ASSERT(S_OK == DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils)));
-
-    IDxcCompiler3* compiler{ nullptr };
-    BLAST_ASSERT(S_OK == DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)));
-
-    IDxcBlobEncoding* blob{ nullptr };
-    BLAST_ASSERT(S_OK == utils->CreateBlob(source.data(), uint32_t(source.size()), DXC_CP_UTF8, &blob));
-
-    const auto buffer = DxcBuffer{ blob->GetBufferPointer(), blob->GetBufferSize(), DXC_CP_UTF8 };
-
-    const auto shader_root = std::filesystem::path(path).lexically_normal().string();
-    auto include_handler = new VLKDxcIncludeHandler(utils, shader_root);
-
-    IDxcResult* result{ nullptr };
-    BLAST_ASSERT(S_OK == compiler->Compile(&buffer, argument_ptrs.data(), uint32_t(argument_ptrs.size()), include_handler, IID_PPV_ARGS(&result)));
-    include_handler->Release();
-
-    HRESULT status{ E_FAIL };
-    BLAST_ASSERT(S_OK == result->GetStatus(&status));
-
-    IDxcBlobUtf8* errors{ nullptr };
-    if (SUCCEEDED(result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&errors), nullptr)) && errors && errors->GetStringLength() > 0)
-    {
-      BLAST_LOG("DXCompiler [%s] stage '%s' file '%s':\n%s", name, target, file.c_str(), errors->GetStringPointer());
-    }
-
-    if (SUCCEEDED(status))
-    {
-      IDxcBlob* object{ nullptr };
-      if (SUCCEEDED(result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&object), nullptr)) && object)
+    const auto check = [&](HRESULT hr, const char* operation) {
+      if (FAILED(hr))
       {
-        const auto data = reinterpret_cast<const char*>(object->GetBufferPointer());
-        bytecode.assign(data, data + object->GetBufferSize());
+        std::ostringstream message;
+        message << context << ": " << operation << " failed (HRESULT 0x" << std::hex << uint32_t(hr) << ")";
+        throw std::runtime_error(message.str());
       }
-      if (object) object->Release();
-    }
+    };
 
-    if (errors) errors->Release();
-    if (result) result->Release();
-    if (blob) blob->Release();
-    if (compiler) compiler->Release();
-    if (utils) utils->Release();
+    IDxcUtils* raw_utils = nullptr;
+    check(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&raw_utils)), "DxcCreateInstance(utils)");
+    DxcOwner<IDxcUtils> utils(raw_utils);
+    IDxcCompiler3* raw_compiler = nullptr;
+    check(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&raw_compiler)), "DxcCreateInstance(compiler)");
+    DxcOwner<IDxcCompiler3> compiler(raw_compiler);
+    DxcOwner<IDxcIncludeHandler> includes(new VLKDxcIncludeHandler(utils.get(), path));
+
+    DxcBuffer buffer{ source.data(), source.size(), DXC_CP_UTF8 };
+#ifdef RAYGENE_VULKAN_FAULT_TESTS
+    // Feed DXC invalid HLSL without modifying the source shared by other stages.
+    std::string invalid;
+    if (test == "shader-syntax" && std::string_view(name) == "render_3d_geometry_config" &&
+        std::string_view(target) == "frag")
+      invalid = source + "\nfloat raygene_syntax_test = ;\n";
+    if (test == "shader-include" && std::string_view(name) == "render_3d_present_config")
+      invalid = "#include \"raygene_missing_test_include.hlsli\"\n" + source;
+    if (!invalid.empty()) buffer = { invalid.data(), invalid.size(), DXC_CP_UTF8 };
+#endif
+
+    IDxcResult* raw_result = nullptr;
+    check(compiler->Compile(&buffer, argument_ptrs.data(), uint32_t(argument_ptrs.size()),
+      includes.get(), IID_PPV_ARGS(&raw_result)), "Compile");
+    DxcOwner<IDxcResult> result(raw_result);
+    if (!result) throw std::runtime_error(context + ": DXC returned no result");
+    HRESULT status = E_FAIL;
+    check(result->GetStatus(&status), "GetStatus");
+
+    IDxcBlobUtf8* raw_errors = nullptr;
+    const auto error_hr = result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&raw_errors), nullptr);
+    DxcOwner<IDxcBlobUtf8> errors(raw_errors);
+    if (SUCCEEDED(error_hr) && errors && errors->GetStringLength())
+    {
+      const auto diagnostic = context + ":\n" + errors->GetStringPointer();
+      if (FAILED(status)) throw std::runtime_error(diagnostic);
+      BLAST_LOG("%s", diagnostic.c_str());
+    }
+    check(status, "shader compilation");
+
+    IDxcBlob* raw_object = nullptr;
+    check(result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&raw_object), nullptr), "GetOutput(SPIR-V)");
+    DxcOwner<IDxcBlob> object(raw_object);
+    if (!object || !object->GetBufferPointer() || !object->GetBufferSize() || object->GetBufferSize() % 4)
+      throw std::runtime_error(context + ": empty or misaligned SPIR-V output");
+    const auto data = static_cast<const char*>(object->GetBufferPointer());
+    bytecode.assign(data, data + object->GetBufferSize());
   }
 
   void VLKConfig::Initialize()
@@ -238,38 +273,44 @@ namespace RayGene3D
     ahit_bytecode.clear();
     call_bytecode.clear();
 
-    if (compilation & COMPILATION_COMP) { CompileVLK(name.c_str(), source, path, file, "comp", defines, comp_bytecode); BLAST_ASSERT(!comp_bytecode.empty()); }
-    if (compilation & COMPILATION_VERT) { CompileVLK(name.c_str(), source, path, file, "vert", defines, vert_bytecode); BLAST_ASSERT(!vert_bytecode.empty()); }
-    if (compilation & COMPILATION_TESC) { CompileVLK(name.c_str(), source, path, file, "tesc", defines, tesc_bytecode); BLAST_ASSERT(!tesc_bytecode.empty()); }
-    if (compilation & COMPILATION_TESE) { CompileVLK(name.c_str(), source, path, file, "tese", defines, tese_bytecode); BLAST_ASSERT(!tese_bytecode.empty()); }
-    if (compilation & COMPILATION_GEOM) { CompileVLK(name.c_str(), source, path, file, "geom", defines, geom_bytecode); BLAST_ASSERT(!geom_bytecode.empty()); }
-    if (compilation & COMPILATION_FRAG) { CompileVLK(name.c_str(), source, path, file, "frag", defines, frag_bytecode); BLAST_ASSERT(!frag_bytecode.empty()); }
-    if (compilation & COMPILATION_TASK) { CompileVLK(name.c_str(), source, path, file, "task", defines, task_bytecode); BLAST_ASSERT(!task_bytecode.empty()); }
-    if (compilation & COMPILATION_MESH) { CompileVLK(name.c_str(), source, path, file, "mesh", defines, mesh_bytecode); BLAST_ASSERT(!mesh_bytecode.empty()); }
-    if (compilation & COMPILATION_RGEN) { CompileVLK(name.c_str(), source, path, file, "rgen", defines, rgen_bytecode); BLAST_ASSERT(!rgen_bytecode.empty()); }
-    if (compilation & COMPILATION_ISEC) { CompileVLK(name.c_str(), source, path, file, "isec", defines, isec_bytecode); BLAST_ASSERT(!isec_bytecode.empty()); }
-    if (compilation & COMPILATION_MISS) { CompileVLK(name.c_str(), source, path, file, "miss", defines, miss_bytecode); BLAST_ASSERT(!miss_bytecode.empty()); }
-    if (compilation & COMPILATION_CHIT) { CompileVLK(name.c_str(), source, path, file, "chit", defines, chit_bytecode); BLAST_ASSERT(!chit_bytecode.empty()); }
-    if (compilation & COMPILATION_AHIT) { CompileVLK(name.c_str(), source, path, file, "ahit", defines, ahit_bytecode); BLAST_ASSERT(!ahit_bytecode.empty()); }
-    if (compilation & COMPILATION_CALL) { CompileVLK(name.c_str(), source, path, file, "call", defines, call_bytecode); BLAST_ASSERT(!call_bytecode.empty()); }
+    if (compilation & COMPILATION_COMP) CompileVLK(name.c_str(), source, path, file, "comp", defines, comp_bytecode);
+    if (compilation & COMPILATION_VERT) CompileVLK(name.c_str(), source, path, file, "vert", defines, vert_bytecode);
+    if (compilation & COMPILATION_TESC) CompileVLK(name.c_str(), source, path, file, "tesc", defines, tesc_bytecode);
+    if (compilation & COMPILATION_TESE) CompileVLK(name.c_str(), source, path, file, "tese", defines, tese_bytecode);
+    if (compilation & COMPILATION_GEOM) CompileVLK(name.c_str(), source, path, file, "geom", defines, geom_bytecode);
+    if (compilation & COMPILATION_FRAG) CompileVLK(name.c_str(), source, path, file, "frag", defines, frag_bytecode);
+    if (compilation & COMPILATION_TASK) CompileVLK(name.c_str(), source, path, file, "task", defines, task_bytecode);
+    if (compilation & COMPILATION_MESH) CompileVLK(name.c_str(), source, path, file, "mesh", defines, mesh_bytecode);
+    if (compilation & COMPILATION_RGEN) CompileVLK(name.c_str(), source, path, file, "rgen", defines, rgen_bytecode);
+    if (compilation & COMPILATION_ISEC) CompileVLK(name.c_str(), source, path, file, "isec", defines, isec_bytecode);
+    if (compilation & COMPILATION_MISS) CompileVLK(name.c_str(), source, path, file, "miss", defines, miss_bytecode);
+    if (compilation & COMPILATION_CHIT) CompileVLK(name.c_str(), source, path, file, "chit", defines, chit_bytecode);
+    if (compilation & COMPILATION_AHIT) CompileVLK(name.c_str(), source, path, file, "ahit", defines, ahit_bytecode);
+    if (compilation & COMPILATION_CALL) CompileVLK(name.c_str(), source, path, file, "call", defines, call_bytecode);
 
     {
-      const auto create_shader_module = [device](const std::vector<char>& bytecode)
+      const auto create_shader_module = [this, device](const char* stage, const std::vector<char>& bytecode)
       {
         auto create_info = VkShaderModuleCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         create_info.codeSize = bytecode.size();
         create_info.pCode = reinterpret_cast<const uint32_t*>(bytecode.data());
 
-        VkShaderModule shader_module;
-        BLAST_ASSERT(VK_SUCCESS == vkCreateShaderModule(device->GetDevice(), &create_info, nullptr, &shader_module));
+        const auto label = name + "." + stage;
+        VkShaderModule shader_module{};
+        const auto result = VulkanCreationResult(label.c_str(), [&] {
+          return vkCreateShaderModule(device->GetDevice(), &create_info, nullptr, &shader_module);
+        });
+        if (result != VK_SUCCESS)
+          throw std::runtime_error("vkCreateShaderModule failed for " + label +
+            " (VkResult " + std::to_string(result) + ")");
 
         return shader_module;
       };
 
       if (!comp_bytecode.empty())
       {
-        comp_module = create_shader_module(comp_bytecode);
+        comp_module = create_shader_module("comp", comp_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -282,7 +323,7 @@ namespace RayGene3D
 
       if (!vert_bytecode.empty())
       {
-        vert_module = create_shader_module(vert_bytecode);
+        vert_module = create_shader_module("vert", vert_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -295,7 +336,7 @@ namespace RayGene3D
 
       if (!tesc_bytecode.empty())
       {
-        tesc_module = create_shader_module(tesc_bytecode);
+        tesc_module = create_shader_module("tesc", tesc_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -308,7 +349,7 @@ namespace RayGene3D
 
       if (!tese_bytecode.empty())
       {
-        tese_module = create_shader_module(tese_bytecode);
+        tese_module = create_shader_module("tese", tese_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -321,7 +362,7 @@ namespace RayGene3D
 
       if (!geom_bytecode.empty())
       {
-        geom_module = create_shader_module(geom_bytecode);
+        geom_module = create_shader_module("geom", geom_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -334,7 +375,7 @@ namespace RayGene3D
 
       if (!frag_bytecode.empty())
       {
-        frag_module = create_shader_module(frag_bytecode);
+        frag_module = create_shader_module("frag", frag_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -357,7 +398,7 @@ namespace RayGene3D
         shader_group.anyHitShader = VK_SHADER_UNUSED_KHR;
         groups.push_back(shader_group);
 
-        rgen_module = create_shader_module(rgen_bytecode);
+        rgen_module = create_shader_module("rgen", rgen_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -379,7 +420,7 @@ namespace RayGene3D
         shader_group.anyHitShader = VK_SHADER_UNUSED_KHR;
         groups.push_back(shader_group);
 
-        isec_module = create_shader_module(isec_bytecode);
+        isec_module = create_shader_module("isec", isec_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -401,7 +442,7 @@ namespace RayGene3D
         shader_group.anyHitShader = VK_SHADER_UNUSED_KHR;
         groups.push_back(shader_group);
 
-        miss_module = create_shader_module(miss_bytecode);
+        miss_module = create_shader_module("miss", miss_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -423,7 +464,7 @@ namespace RayGene3D
         shader_group.anyHitShader = VK_SHADER_UNUSED_KHR;
         groups.push_back(shader_group);
 
-        chit_module = create_shader_module(chit_bytecode);
+        chit_module = create_shader_module("chit", chit_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -445,7 +486,7 @@ namespace RayGene3D
         shader_group.anyHitShader = uint32_t(stages.size()); // ahit shader;
         groups.push_back(shader_group);
 
-        ahit_module = create_shader_module(ahit_bytecode);
+        ahit_module = create_shader_module("ahit", ahit_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -467,7 +508,7 @@ namespace RayGene3D
         shader_group.anyHitShader = VK_SHADER_UNUSED_KHR; // ahit shader;
         groups.push_back(shader_group);
 
-        call_module = create_shader_module(call_bytecode);
+        call_module = create_shader_module("call", call_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -480,7 +521,7 @@ namespace RayGene3D
 
       if (!task_bytecode.empty())
       {
-        task_module = create_shader_module(task_bytecode);
+        task_module = create_shader_module("task", task_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -493,7 +534,7 @@ namespace RayGene3D
 
       if (!mesh_bytecode.empty())
       {
-        mesh_module = create_shader_module(mesh_bytecode);
+        mesh_module = create_shader_module("mesh", mesh_bytecode);
 
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -888,6 +929,11 @@ namespace RayGene3D
 
   void VLKConfig::Discard()
   {
+    if (discarded) return;
+    discarded = true;
+    for (const auto& batch : batches) batch->Discard();
+    batches.clear();
+
     auto pass = reinterpret_cast<VLKPass*>(&this->GetPass());
     auto device = reinterpret_cast<VLKDevice*>(&pass->GetDevice());
 
@@ -930,6 +976,16 @@ namespace RayGene3D
     }
 
     //RTX shaders
+    if (isec_module)
+    {
+      vkDestroyShaderModule(device->GetDevice(), isec_module, nullptr);
+      isec_module = nullptr;
+    }
+    if (call_module)
+    {
+      vkDestroyShaderModule(device->GetDevice(), call_module, nullptr);
+      call_module = nullptr;
+    }
     if (rgen_module)
     {
       vkDestroyShaderModule(device->GetDevice(), rgen_module, nullptr);
@@ -978,7 +1034,7 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, source, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    VLKConfig::Initialize();
+    InitializeVulkanObject(*this);
   }
 
   VLKConfig::VLKConfig(const std::string& name,
@@ -993,7 +1049,7 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    VLKConfig::Initialize();
+    InitializeVulkanObject(*this);
   }
 
   VLKConfig::~VLKConfig()
