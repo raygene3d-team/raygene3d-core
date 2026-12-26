@@ -39,6 +39,7 @@ THE SOFTWARE.
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -227,6 +228,25 @@ namespace RayGene3D
     }
   }
 
+  bool MTLDevice::PrepareFrame(uint32_t width, uint32_t height)
+  {
+    if (!width || !height) return false;
+    if (width == extent_x && height == extent_y) return true;
+
+    // Finish queued frames before the demo releases the old screen and its views.
+    id<MTLCommandBuffer> drain = [queue commandBuffer];
+    [drain commit];
+    [drain waitUntilCompleted];
+    if (drain.status != MTLCommandBufferStatusCompleted)
+      throw std::runtime_error("Failed to drain Metal queue before resize");
+
+    CAMetalLayer* metal_layer = (CAMetalLayer*)layer;
+    metal_layer.drawableSize = CGSizeMake(width, height);
+    extent_x = width;
+    extent_y = height;
+    return true;
+  }
+
   void MTLDevice::Use()
   {
     CAMetalLayer* metal_layer = (CAMetalLayer*)layer;
@@ -284,7 +304,10 @@ namespace RayGene3D
     }
 
     id<CAMetalDrawable> drawable = [metal_layer nextDrawable];
-    if (drawable != nil && screen)
+    // A window resize can race drawable acquisition. Never blit into a stale size.
+    const bool present = drawable && screen && drawable.texture.width == extent_x &&
+      drawable.texture.height == extent_y;
+    if (present)
     {
       id<MTLTexture> src = reinterpret_cast<MTLResource*>(screen.get())->GetNative();
       id<MTLBlitCommandEncoder> blit = [mtl_command_buffer blitCommandEncoder];
@@ -316,6 +339,7 @@ namespace RayGene3D
     }];
 
     [mtl_command_buffer commit];
+    if (present) ++presented_frames;
     if ([MTLCaptureManager sharedCaptureManager].isCapturing)
     {
       [[MTLCaptureManager sharedCaptureManager] stopCapture];

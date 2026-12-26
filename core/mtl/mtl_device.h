@@ -98,6 +98,7 @@ namespace RayGene3D
 
   public:
     void Initialize() override;
+    bool PrepareFrame(uint32_t width, uint32_t height) override;
     void Use() override;
     void Discard() override;
 
