@@ -106,10 +106,10 @@ namespace RayGene3D
       }))
         layers.push_back("VK_LAYER_KHRONOS_validation");
       else
-        BLAST_LOG("Vulkan validation layer unavailable, continuing without validation");
+        BLAST_WARN("Vulkan validation layer unavailable, continuing without validation");
 
       if (debug_utils_enabled) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-      else BLAST_LOG("VK_EXT_debug_utils unavailable, continuing without debug messages or labels");
+      else BLAST_WARN("VK_EXT_debug_utils unavailable, continuing without debug messages or labels");
     }
 
     VkApplicationInfo application{ VK_STRUCTURE_TYPE_APPLICATION_INFO };
@@ -183,7 +183,9 @@ namespace RayGene3D
     const auto debug_fn = [](VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDebugUtilsMessageTypeFlagsEXT messageType,
       const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData) -> VkBool32 //VKAPI_ATTR VkBool32 VKAPI_CALL
     {
-      BLAST_LOG("%s", pCallbackData->pMessage);
+      const auto level = messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? Logger::Level::Error :
+        messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT ? Logger::Level::Warning : Logger::Level::Info;
+      BLAST_LOG_LEVEL(level, "%s", pCallbackData->pMessage);
 
       return VK_FALSE;
     };
@@ -200,7 +202,7 @@ namespace RayGene3D
         vkCreateDebugUtilsMessengerEXT(instance, &createInfo, nullptr, &messenger) != VK_SUCCESS)
     {
       messenger = nullptr;
-      BLAST_LOG("Vulkan debug messenger unavailable");
+      BLAST_WARN("Vulkan debug messenger unavailable");
     }
 
     vkSetDebugUtilsObjectNameEXT = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectNameEXT");
@@ -1008,13 +1010,13 @@ namespace RayGene3D
     {
       if (device_lost)
       {
-        BLAST_LOG("Skipping vkDeviceWaitIdle after device loss");
+        BLAST_WARN("Skipping vkDeviceWaitIdle after device loss");
       }
       else
       {
         const auto result = vkDeviceWaitIdle(device);
         if (result != VK_SUCCESS)
-          BLAST_LOG("vkDeviceWaitIdle during shutdown failed (%sVkResult %d)",
+          BLAST_ERROR("vkDeviceWaitIdle during shutdown failed (%sVkResult %d)",
             result == VK_ERROR_DEVICE_LOST ? "VK_ERROR_DEVICE_LOST, " : "", int(result));
       }
     }

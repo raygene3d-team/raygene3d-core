@@ -758,7 +758,7 @@ namespace RayGene3D
       write_offset += uint32_t(wi_views.size());
     }
 
-    BLAST_LOG("Binding count: %d [%s]", write_offset, name.c_str());
+    BLAST_DEBUG("Binding count: %d [%s]", write_offset, name.c_str());
 
     if (pass->GetType() == Pass::TYPE_GRAPHIC)
     {
@@ -838,7 +838,7 @@ namespace RayGene3D
       }
 
       std::vector<uint8_t> binding_data(config->GetGroupCount() * binding_align);
-      BLAST_ASSERT(VK_SUCCESS == vkGetRayTracingShaderGroupHandlesKHR(device->GetDevice(), pipeline, 0, 
+      BLAST_ASSERT(VK_SUCCESS == vkGetRayTracingShaderGroupHandlesKHR(device->GetDevice(), pipeline, 0,
         config->GetGroupCount(), config->GetGroupCount() * binding_align, binding_data.data()));
 
       uint8_t* mapped = nullptr;
@@ -848,7 +848,9 @@ namespace RayGene3D
         memcpy(mapped + i * binding_align, binding_data.data() + i * binding_size, binding_size);
 
         const auto temp = reinterpret_cast<const uint64_t*>(mapped + i * binding_align);
-        BLAST_LOG("RTX shader handle %d: %ld %ld %ld %ld", i, temp[0], temp[1], temp[2], temp[3]);
+        BLAST_DEBUG("RTX shader handle %u: %llu %llu %llu %llu", i,
+          static_cast<unsigned long long>(temp[0]), static_cast<unsigned long long>(temp[1]),
+          static_cast<unsigned long long>(temp[2]), static_cast<unsigned long long>(temp[3]));
       }
       vkUnmapMemory(device->GetDevice(), table_memory);
 

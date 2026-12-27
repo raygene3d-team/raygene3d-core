@@ -122,7 +122,7 @@ namespace RayGene3D
     // Total declared bindings (samplers + view slots), the Metal counterpart of Vulkan's descriptor write count.
     const auto binding_count = samplers.size() + ub_views.size() + sb_views.size()
       + ri_views.size() + wi_views.size() + rb_views.size() + wb_views.size();
-    BLAST_LOG("Binding count: %d [%s]", int(binding_count), name.c_str());
+    BLAST_DEBUG("Binding count: %d [%s]", int(binding_count), name.c_str());
   }
 
   void MTLBatch::Use()

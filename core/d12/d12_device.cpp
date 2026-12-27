@@ -49,7 +49,7 @@ namespace RayGene3D
   {
     if (device)
     {
-      BLAST_LOG("Initializing existing Device: %s", name.c_str());
+      BLAST_DEBUG("Initializing existing Device: %s", name.c_str());
       return;
     }
 
@@ -70,7 +70,7 @@ namespace RayGene3D
         d3d12_debug->EnableDebugLayer();
       else
       {
-        BLAST_LOG("D3D debug layer unavailable, continuing without validation");
+        BLAST_WARN("D3D debug layer unavailable, continuing without validation");
         debug = false;
       }
     }
@@ -451,7 +451,7 @@ namespace RayGene3D
       if (debug && device) LogD3DMessages<ID3D12InfoQueue, D3D12_MESSAGE>(device);
       if (FAILED(result))
       {
-        BLAST_LOG("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
+        BLAST_ERROR("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
         throw std::runtime_error("DXGI presentation failed");
       }
       if (result == S_OK) ++presented_frames;
@@ -462,7 +462,7 @@ namespace RayGene3D
   {
     // Present queues work after the per-frame fence. Drain it before releasing DXGI buffers.
     if (command_queue && fence && fence_event && !WaitForIdle())
-      BLAST_LOG("D3D error waiting for the presentation queue at shutdown");
+      BLAST_ERROR("D3D error waiting for the presentation queue at shutdown");
     passes.clear();
     screen.reset();
     resources.clear();

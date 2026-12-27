@@ -96,7 +96,7 @@ namespace RayGene3D
       view = owned_view;
     }
 
-    BLAST_LOG("Creating image view: [%s]", name.c_str());
+    BLAST_DEBUG("Creating image view: [%s]", name.c_str());
   }
 
   void MTLView::Use()

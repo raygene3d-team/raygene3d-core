@@ -253,7 +253,7 @@ namespace RayGene3D
 
       if (module.GetCompilationStatus() != shaderc_compilation_status_success)
       {
-        BLAST_LOG(module.GetErrorMessage().c_str());
+        BLAST_ERROR("%s", module.GetErrorMessage().c_str());
         return std::string();
       }
 
@@ -264,7 +264,7 @@ namespace RayGene3D
     // (same settings as tools/msl/build_msl.sh: Vulkan 1.2 target, USE_SPIRV/USE_MSL defines).
     if (is_glsl)
     {
-      BLAST_LOG("MSL: GLSL input requires configuring CMake with -DRAYGENE_MSL_LEGACY_SHADERC=ON");
+      BLAST_ERROR("MSL: GLSL input requires configuring CMake with -DRAYGENE_MSL_LEGACY_SHADERC=ON");
       return std::string();
     }
 
@@ -276,7 +276,7 @@ namespace RayGene3D
     spirv_out = MTLCompileHLSLToSPIRV(source, path, entry, profile, dxc_defines, error);
     if (spirv_out.empty())
     {
-      BLAST_LOG("%s", error.c_str());
+      BLAST_ERROR("%s", error.c_str());
       return std::string();
     }
 #endif
@@ -326,7 +326,7 @@ namespace RayGene3D
                                                       error:&error];
       if (lib == nil)
       {
-        BLAST_LOG("%s", [[error localizedDescription] UTF8String]);
+        BLAST_ERROR("%s", [[error localizedDescription] UTF8String]);
         BLAST_ASSERT(false);
       }
       return lib;
@@ -434,7 +434,7 @@ namespace RayGene3D
       pipeline = [mtl_device newRenderPipelineStateWithDescriptor:desc error:&pipeline_error];
       if (pipeline == nil)
       {
-        BLAST_LOG("MTL render pipeline failed (%s): %s", name.c_str(), [[pipeline_error localizedDescription] UTF8String]);
+        BLAST_ERROR("MTL render pipeline failed (%s): %s", name.c_str(), [[pipeline_error localizedDescription] UTF8String]);
       }
       BLAST_ASSERT(pipeline != nil);
       [desc release];
@@ -508,7 +508,7 @@ namespace RayGene3D
       pipeline = [mtl_device newRenderPipelineStateWithMeshDescriptor:desc options:MTLPipelineOptionNone reflection:nil error:&pipeline_error];
       if (pipeline == nil)
       {
-        BLAST_LOG("MTL mesh pipeline failed (%s): %s", name.c_str(), [[pipeline_error localizedDescription] UTF8String]);
+        BLAST_ERROR("MTL mesh pipeline failed (%s): %s", name.c_str(), [[pipeline_error localizedDescription] UTF8String]);
       }
       BLAST_ASSERT(pipeline != nil);
       [desc release];

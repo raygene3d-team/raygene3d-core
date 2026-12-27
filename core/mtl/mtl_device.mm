@@ -114,7 +114,7 @@ namespace RayGene3D
       const bool is_r11g11b10 = format == MTLPixelFormatRG11B10Float;
       if (!is_bgra && !is_rgba && !is_r11g11b10)
       {
-        BLAST_LOG("Dump skipped (unsupported pixel format %lu): %s", (unsigned long)format, path.c_str());
+        BLAST_WARN("Dump skipped (unsupported pixel format %lu): %s", (unsigned long)format, path.c_str());
         return;
       }
 
@@ -266,11 +266,11 @@ namespace RayGene3D
 
       if (![manager supportsDestination:MTLCaptureDestinationGPUTraceDocument])
       {
-        BLAST_LOG("Metal GPU trace capture unsupported (set MTL_CAPTURE_ENABLED=1 outside Xcode)");
+        BLAST_WARN("Metal GPU trace capture unsupported (set MTL_CAPTURE_ENABLED=1 outside Xcode)");
       }
       else if ([file_manager fileExistsAtPath:path])
       {
-        BLAST_LOG("Metal GPU trace skipped, already exists: %s", [path UTF8String]);
+        BLAST_WARN("Metal GPU trace skipped, already exists: %s", [path UTF8String]);
       }
       else
       {
@@ -284,7 +284,7 @@ namespace RayGene3D
         [descriptor release];
         if (!started)
         {
-          BLAST_LOG("Metal GPU trace start failed: %s", [[error localizedDescription] UTF8String]);
+          BLAST_ERROR("Metal GPU trace start failed: %s", [[error localizedDescription] UTF8String]);
         }
         else
         {
@@ -331,10 +331,10 @@ namespace RayGene3D
     {
       if (finished.status == MTLCommandBufferStatusError)
       {
-        BLAST_LOG("MTL command buffer error frame %llu: %s", (unsigned long long)frame_number,
+        BLAST_ERROR("MTL command buffer error frame %llu: %s", (unsigned long long)frame_number,
           [[finished.error localizedDescription] UTF8String]);
       }
-      BLAST_LOG("MTL frame %llu status=%d gpu=%.3f ms", (unsigned long long)frame_number,
+      BLAST_DEBUG("MTL frame %llu status=%d gpu=%.3f ms", (unsigned long long)frame_number,
         int(finished.status), (finished.GPUEndTime - finished.GPUStartTime) * 1000.0);
     }];
 

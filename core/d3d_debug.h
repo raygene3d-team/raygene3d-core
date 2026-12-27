@@ -11,7 +11,7 @@ namespace RayGene3D
     Microsoft::WRL::ComPtr<Queue> queue;
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(queue.GetAddressOf()))))
     {
-      BLAST_LOG("D3D debug layer unavailable");
+      BLAST_WARN("D3D debug layer unavailable");
       return;
     }
     const auto count = queue->GetNumStoredMessagesAllowedByRetrievalFilter();
@@ -23,7 +23,7 @@ namespace RayGene3D
       auto* message = reinterpret_cast<Message*>(storage.data());
       if (SUCCEEDED(queue->GetMessage(i, message, &size)) && message->Severity <= 2)
       {
-        BLAST_LOG("D3D %s [%u] %s", message->Severity <= 1 ? "error" : "warning",
+        BLAST_LOG_LEVEL(message->Severity <= 1 ? Logger::Level::Error : Logger::Level::Warning, "D3D %s [%u] %s", message->Severity <= 1 ? "error" : "warning",
           unsigned(message->ID), message->pDescription);
       }
     }

@@ -41,7 +41,7 @@ namespace RayGene3D
   {
     if (view)
     {
-      BLAST_LOG("Initializing existing View: %s", name.c_str());
+      BLAST_DEBUG("Initializing existing View: %s", name.c_str());
       return;
     }
 

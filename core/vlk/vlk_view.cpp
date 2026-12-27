@@ -175,7 +175,7 @@ namespace RayGene3D
     auto image = resource->GetImage();
     if (image)
     {
-      BLAST_LOG("Creating image view: [%s]", name.c_str());
+      BLAST_DEBUG("Creating image view: [%s]", name.c_str());
 
       auto create_info = VkImageViewCreateInfo{};
       create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;

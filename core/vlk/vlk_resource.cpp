@@ -77,7 +77,7 @@ namespace RayGene3D
         const auto flags = get_flags();
         const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
 
-        BLAST_LOG("Allocating %d bytes [%s]", requirements.size, name.c_str());
+        BLAST_DEBUG("Allocating %llu bytes [%s]", static_cast<unsigned long long>(requirements.size), name.c_str());
         memory = device->AllocateMemory(requirements.size, index, addressable, name.c_str());
 
         BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), buffer, memory, 0));
@@ -106,7 +106,7 @@ namespace RayGene3D
       //allocate_info.pNext = hint & HINT_ADDRESS_BUFFER ? &flags_info : nullptr;
       //allocate_info.allocationSize = requirements.size;
       //allocate_info.memoryTypeIndex = device->GetMemoryIndex(get_flags(hint), requirements.memoryTypeBits);
-      //BLAST_LOG("Allocating %d bytes [%s]", requirements.size, name.c_str());
+      //BLAST_DEBUG("Allocating %llu bytes [%s]", static_cast<unsigned long long>(requirements.size), name.c_str());
       //BLAST_ASSERT(VK_SUCCESS == vkAllocateMemory(device->GetDevice(), &allocate_info, nullptr, &memory));
 
       //BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), buffer, memory, 0));
@@ -304,7 +304,7 @@ namespace RayGene3D
         const auto requirements = device->GetRequirements(image);
         const auto property = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
         const auto index = device->GetMemoryIndex(property, requirements.memoryTypeBits);
-        BLAST_LOG("Allocating %d bytes [%s]", requirements.size, name.c_str());
+        BLAST_DEBUG("Allocating %llu bytes [%s]", static_cast<unsigned long long>(requirements.size), name.c_str());
         memory = device->AllocateMemory(requirements.size, index, false, name.c_str());
 
         BLAST_ASSERT(VK_SUCCESS == vkBindImageMemory(device->GetDevice(), image, memory, 0));

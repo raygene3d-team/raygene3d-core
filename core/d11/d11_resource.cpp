@@ -41,7 +41,7 @@ namespace RayGene3D
   {
     if (resource)
     {
-      BLAST_LOG("Initializing existing Resource: %s", name.c_str());
+      BLAST_DEBUG("Initializing existing Resource: %s", name.c_str());
       return;
     }
 
@@ -222,7 +222,7 @@ namespace RayGene3D
       else
       {
         const auto subresource = populate_buffer_subresources_fn(interop);
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateBuffer(&buffer_desc, 
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateBuffer(&buffer_desc,
           &subresource, reinterpret_cast<ID3D11Buffer**>(&resource)));
       }
 
@@ -257,13 +257,13 @@ namespace RayGene3D
       //}
       if (interop.first == nullptr || interop.second == 0)
       {
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture1D(&tex1d_desc, 
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture1D(&tex1d_desc,
           nullptr, reinterpret_cast<ID3D11Texture1D**>(&resource)));
       }
       else
       {
         const auto subresources = populate_texture_subresources_fn(interop);
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture1D(&tex1d_desc, 
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture1D(&tex1d_desc,
           subresources.data(), reinterpret_cast<ID3D11Texture1D**>(&resource)));
       }
 

@@ -146,7 +146,7 @@ namespace RayGene3D
     BLAST_ASSERT(S_OK == DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)));
 
     IDxcOperationResult* result{ nullptr };
-    BLAST_ASSERT(S_OK == compiler->Compile(blob_encoding, 
+    BLAST_ASSERT(S_OK == compiler->Compile(blob_encoding,
       w_name, w_entry, w_target,
       args, std::size(args), 
       nullptr, 0, 

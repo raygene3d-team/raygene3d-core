@@ -40,7 +40,7 @@ namespace RayGene3D
   {
     if (resource)
     {
-      BLAST_LOG("Initializing existing Resource: %s", name.c_str());
+      BLAST_DEBUG("Initializing existing Resource: %s", name.c_str());
       return;
     }
 
@@ -339,7 +339,7 @@ namespace RayGene3D
         const auto staging_buffer = device->GetStagingBuffer();
 
         ID3D12GraphicsCommandList* command_list = nullptr;
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, 
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
           device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(&command_list)));
 
         size_t fence_value = 0;

@@ -44,7 +44,7 @@ namespace RayGene3D
   {
     if (device)
     {
-      BLAST_LOG("Initializing existing Device: %s", name.c_str());
+      BLAST_DEBUG("Initializing existing Device: %s", name.c_str());
       return;
     }
 
@@ -72,7 +72,7 @@ namespace RayGene3D
     auto result = create(device_flags);
     if (debug && result == DXGI_ERROR_SDK_COMPONENT_MISSING)
     {
-      BLAST_LOG("D3D debug layer unavailable, continuing without validation");
+      BLAST_WARN("D3D debug layer unavailable, continuing without validation");
       debug = false;
       result = create(0);
     }
@@ -220,7 +220,7 @@ namespace RayGene3D
       if (debug && device) LogD3DMessages<ID3D11InfoQueue, D3D11_MESSAGE>(device);
       if (FAILED(result))
       {
-        BLAST_LOG("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
+        BLAST_ERROR("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
         throw std::runtime_error("DXGI presentation failed");
       }
       if (result == S_OK) ++presented_frames;

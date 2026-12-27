@@ -115,7 +115,7 @@ namespace RayGene3D
       const auto size = levels_or_length * layers_or_stride;
       // newBufferWithLength returns +1; the member takes ownership and Discard() releases it.
       buffer = [mtl_device newBufferWithLength:size options:get_buffer_options(hint)];
-      BLAST_LOG("Allocating %llu bytes [%s]", (unsigned long long)buffer.allocatedSize, name.c_str());
+      BLAST_DEBUG("Allocating %llu bytes [%s]", (unsigned long long)buffer.allocatedSize, name.c_str());
 
       if (interop.first != nullptr && interop.second > 0)
       {
@@ -170,7 +170,7 @@ namespace RayGene3D
       // newTextureWithDescriptor returns +1; the member takes ownership and Discard() releases it.
       texture = [mtl_device newTextureWithDescriptor:desc];
       [desc release];
-      BLAST_LOG("Allocating %llu bytes [%s]", (unsigned long long)texture.allocatedSize, name.c_str());
+      BLAST_DEBUG("Allocating %llu bytes [%s]", (unsigned long long)texture.allocatedSize, name.c_str());
 
       // Upload the initial data in the same layout Vulkan uses: layer-major, then mip level,
       // each mip tightly packed (Size(format, ..., { level, 1 })).
