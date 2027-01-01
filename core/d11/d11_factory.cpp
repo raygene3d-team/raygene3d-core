@@ -34,6 +34,11 @@ namespace RayGene3D
 {
   std::unique_ptr<Device> CreateD11Device(const std::string& name, const DeviceDesc& desc)
   {
+    return D11Device::Create(name, desc);
+  }
+
+  std::unique_ptr<Device> D11Device::Create(const std::string& name, const DeviceDesc& desc)
+  {
     auto device = std::unique_ptr<D11Device>(new D11Device(name, desc));
     device->Open();
     return device;

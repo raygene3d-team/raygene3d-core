@@ -34,6 +34,11 @@ namespace RayGene3D
 {
   std::unique_ptr<Device> CreateVLKDevice(const std::string& name, const DeviceDesc& desc)
   {
+    return VLKDevice::Create(name, desc);
+  }
+
+  std::unique_ptr<Device> VLKDevice::Create(const std::string& name, const DeviceDesc& desc)
+  {
     auto device = std::unique_ptr<VLKDevice>(new VLKDevice(name, desc));
     device->Open();
     return device;

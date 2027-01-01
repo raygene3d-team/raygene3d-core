@@ -29,6 +29,7 @@ THE SOFTWARE.
 
 #pragma once
 #include "d12_pass.h"
+#include <bit>
 #include "d12_device.h"
 
 #pragma comment (lib, "dxgi.lib")
@@ -167,7 +168,10 @@ namespace RayGene3D
 
           if (rt_value)
           {
-            const auto& clear_target = rt_value.value();
+            // ClearRenderTargetView takes numeric floats even for UINT targets.
+            auto clear_target = *rt_value;
+            if (rt_view->GetResource().GetFormat() == FORMAT_R32G32B32A32_UINT)
+              for (auto& channel : clear_target) channel = static_cast<float>(std::bit_cast<uint32_t>(channel));
             device->GetCommandList()->ClearRenderTargetView(rt_items[i], clear_target.data(), 0, nullptr);
           }
         }

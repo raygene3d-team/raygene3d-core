@@ -29,6 +29,7 @@ THE SOFTWARE.
 
 #include "vlk_config.h"
 #include "vlk_device.h"
+#include "vlk_spirv.h"
 
 #include <dxc/dxcapi.h>
 #include <filesystem>
@@ -277,7 +278,12 @@ namespace RayGene3D
     if (compilation & COMPILATION_TESC) CompileVLK(name.c_str(), source, path, file, "tesc", defines, tesc_bytecode);
     if (compilation & COMPILATION_TESE) CompileVLK(name.c_str(), source, path, file, "tese", defines, tese_bytecode);
     if (compilation & COMPILATION_GEOM) CompileVLK(name.c_str(), source, path, file, "geom", defines, geom_bytecode);
-    if (compilation & COMPILATION_FRAG) CompileVLK(name.c_str(), source, path, file, "frag", defines, frag_bytecode);
+    if (compilation & COMPILATION_FRAG)
+    {
+      CompileVLK(name.c_str(), source, path, file, "frag", defines, frag_bytecode);
+      const auto& features = device->GetFeatures();
+      AdaptFragmentPrimitiveId(frag_bytecode, features.geometryShader, features.tessellationShader, name);
+    }
     if (compilation & COMPILATION_TASK) CompileVLK(name.c_str(), source, path, file, "task", defines, task_bytecode);
     if (compilation & COMPILATION_MESH) CompileVLK(name.c_str(), source, path, file, "mesh", defines, mesh_bytecode);
     if (compilation & COMPILATION_RGEN) CompileVLK(name.c_str(), source, path, file, "rgen", defines, rgen_bytecode);

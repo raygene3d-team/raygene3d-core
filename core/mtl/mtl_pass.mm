@@ -33,6 +33,7 @@ THE SOFTWARE.
 #include "mtl_device.h"
 #include "mtl_view.h"
 
+#include <bit>
 #include <cstdlib>
 
 #import <Metal/Metal.h>
@@ -56,11 +57,16 @@ namespace RayGene3D
         // Clear only when the attachment carries a clear value, otherwise keep the existing contents.
         color.loadAction = rt_value ? MTLLoadActionClear : MTLLoadActionLoad;
         color.storeAction = MTLStoreActionStore;
-        color.clearColor = MTLClearColorMake(
-          rt_value ? rt_value.value()[0] : 1.0,
-          rt_value ? rt_value.value()[1] : 0.0,
-          rt_value ? rt_value.value()[2] : 1.0,
-          rt_value ? rt_value.value()[3] : 0.0);
+        if (rt_value)
+        {
+          // Decode UINT words before Metal widens each channel to double.
+          const auto channel = [&](float value) -> double {
+            if (texture.pixelFormat == MTLPixelFormatRGBA32Uint) return std::bit_cast<uint32_t>(value);
+            return value;
+          };
+          const auto& clear = *rt_value;
+          color.clearColor = MTLClearColorMake(channel(clear[0]), channel(clear[1]), channel(clear[2]), channel(clear[3]));
+        }
       }
 
       for (size_t i = 0; i < ds_attachments.size(); ++i)

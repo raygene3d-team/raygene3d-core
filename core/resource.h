@@ -169,13 +169,13 @@ namespace RayGene3D
     // Keep the guard within the device lifetime. Only one mapping may be active.
     class Mapping
     {
-      friend class Resource;
       Resource* resource;
       void* address;
-      Mapping(Resource& owner, void* data) noexcept;
-      void Reset() noexcept;
 
     public:
+      explicit Mapping(Resource& owner);
+      void Reset() noexcept;
+
       Mapping(const Mapping&) = delete;
       Mapping& operator=(const Mapping&) = delete;
       Mapping(Mapping&& other) noexcept;
@@ -190,6 +190,7 @@ namespace RayGene3D
 
     [[nodiscard]] Mapping Map();
     bool InUse() const noexcept;
+    bool ValidateRelease(std::source_location caller = std::source_location::current()) const noexcept;
 
   protected:
     void EndMapping() noexcept;
@@ -207,7 +208,6 @@ namespace RayGene3D
     }
 
   private:
-    friend class Device;
     // Queries stay silent. Release requests supply a caller for the first blocker.
     bool CheckInUse(const std::source_location* caller) const noexcept;
     Mapping* mapping{};

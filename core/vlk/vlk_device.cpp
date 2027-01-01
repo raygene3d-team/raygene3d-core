@@ -328,6 +328,9 @@ namespace RayGene3D
     enabled.features.samplerAnisotropy = VK_TRUE;
     enabled.features.robustBufferAccess = VK_TRUE;
     enabled.features.imageCubeArray = VK_TRUE;
+    // Fragment PrimitiveId can use either capability without adding a pipeline stage.
+    enabled.features.geometryShader = features.geometryShader;
+    enabled.features.tessellationShader = features.tessellationShader;
     vk12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
     enabled.pNext = &vk12;
     gpu.pNext = &driver;

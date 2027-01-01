@@ -85,7 +85,7 @@ namespace RayGene3D
         resource_name, Usable::GetName().c_str());
       return false;
     }
-    if (resource.CheckInUse(&caller)) return false;
+    if (!resource.ValidateRelease(caller)) return false;
     resources.erase(it);
     return true;
   }

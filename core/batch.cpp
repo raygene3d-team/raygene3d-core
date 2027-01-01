@@ -59,11 +59,11 @@ namespace RayGene3D
       if (view && &view->GetResource().GetDevice() != &config.GetPass().GetDevice())
         throw std::invalid_argument("Batch view belongs to another device");
     });
-    ForEachBoundView([](ViewBinding view) { if (view) ++view->bindings; });
+    ForEachBoundView([](ViewBinding view) { if (view) view->AddBinding(); });
   }
 
   Batch::~Batch()
   {
-    ForEachBoundView([](ViewBinding view) { if (view) --view->bindings; });
+    ForEachBoundView([](ViewBinding view) { if (view) view->RemoveBinding(); });
   }
 }

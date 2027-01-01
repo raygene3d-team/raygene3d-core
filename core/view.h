@@ -49,9 +49,8 @@ namespace RayGene3D
    
   protected:
     Resource& resource;
-    friend class Batch;
-    friend class Pass;
-    friend class Resource;
+
+  private:
     size_t bindings{ 0 };
 
   protected:
@@ -68,6 +67,15 @@ namespace RayGene3D
     Resource& GetResource() { return resource; }
     const Resource& GetResource() const { return resource; }
     
+  public:
+    void AddBinding() noexcept { ++bindings; }
+    void RemoveBinding() noexcept
+    {
+      BLAST_ASSERT(bindings > 0);
+      --bindings;
+    }
+    size_t GetBindingCount() const noexcept { return bindings; }
+
   public:
     Usage GetUsage() const { return usage; }
     Bind GetBind() const { return bind; }

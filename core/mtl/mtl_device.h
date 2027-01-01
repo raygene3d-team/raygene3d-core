@@ -100,8 +100,10 @@ namespace RayGene3D
     bool PrepareFrame(uint32_t width, uint32_t height) override;
     void Use() override;
 
+  public:
+    static std::unique_ptr<Device> Create(const std::string& name, const DeviceDesc& desc);
+
   private:
-    friend std::unique_ptr<Device> CreateMTLDevice(const std::string& name, const DeviceDesc& desc);
     MTLDevice(const std::string& name, const DeviceDesc& desc);
     void Open();
     void RenderFrame();

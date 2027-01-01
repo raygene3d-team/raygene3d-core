@@ -61,11 +61,12 @@ namespace RayGene3D
         view_name, GetName().c_str());
       return false;
     }
-    if (view.bindings)
+    const auto count = view.GetBindingCount();
+    if (count)
     {
       Logger::Write(Logger::Level::Error, file, line,
         "Cannot destroy view '%s' on resource '%s'. It has %zu active binding%s.",
-        view_name, GetName().c_str(), view.bindings, view.bindings == 1 ? "" : "s");
+        view_name, GetName().c_str(), count, count == 1 ? "" : "s");
       return false;
     }
     views.erase(it);
@@ -75,6 +76,11 @@ namespace RayGene3D
   bool Resource::InUse() const noexcept
   {
     return CheckInUse(nullptr);
+  }
+
+  bool Resource::ValidateRelease(std::source_location caller) const noexcept
+  {
+    return !CheckInUse(&caller);
   }
 
   bool Resource::CheckInUse(const std::source_location* caller) const noexcept
@@ -88,11 +94,12 @@ namespace RayGene3D
     }
     for (const auto& view : views)
     {
-      if (!view->bindings) continue;
+      const auto count = view->GetBindingCount();
+      if (!count) continue;
       if (caller)
         Logger::Write(Logger::Level::Error, caller->file_name(), static_cast<int>(caller->line()),
           "Cannot destroy resource '%s'. View '%s' has %zu active binding%s.",
-          GetName().c_str(), view->GetName().c_str(), view->bindings, view->bindings == 1 ? "" : "s");
+          GetName().c_str(), view->GetName().c_str(), count, count == 1 ? "" : "s");
       return true;
     }
     return false;
@@ -100,15 +107,15 @@ namespace RayGene3D
 
   Resource::Mapping Resource::Map()
   {
-    if (mapping) throw std::logic_error("Resource already mapped: " + GetName());
-    auto* data = MapNative();
-    if (!data) throw std::runtime_error("Cannot map resource: " + GetName());
-    return Mapping(*this, data);
+    return Mapping(*this);
   }
 
-  Resource::Mapping::Mapping(Resource& owner, void* data) noexcept
-    : resource(&owner), address(data)
+  Resource::Mapping::Mapping(Resource& owner)
+    : resource(&owner)
   {
+    if (owner.mapping) throw std::logic_error("Resource already mapped: " + owner.GetName());
+    address = owner.MapNative();
+    if (!address) throw std::runtime_error("Cannot map resource: " + owner.GetName());
     owner.mapping = this;
   }
 

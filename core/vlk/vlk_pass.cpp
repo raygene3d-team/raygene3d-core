@@ -32,6 +32,7 @@ THE SOFTWARE.
 #include "vlk_batch.h"
 #include "vlk_device.h"
 #include "vlk_view.h"
+#include <cstring>
 
 
 namespace RayGene3D
@@ -129,10 +130,9 @@ namespace RayGene3D
           const auto& rt_value = rt_attachments[i].value;
           const auto& rt_view = rt_attachments[i].view;
 
-          rt_attachment_values[i].color.float32[0] = rt_value ? rt_value.value()[0] : 1.0f;
-          rt_attachment_values[i].color.float32[1] = rt_value ? rt_value.value()[1] : 0.0f;
-          rt_attachment_values[i].color.float32[2] = rt_value ? rt_value.value()[2] : 1.0f;
-          rt_attachment_values[i].color.float32[3] = rt_value ? rt_value.value()[3] : 0.0f;
+          // Vulkan interprets the four words according to the attachment format.
+          if (rt_value)
+            std::memcpy(&rt_attachment_values[i].color, rt_value->data(), sizeof(VkClearColorValue));
 
           rt_attachment_descs[i].format = get_format(rt_view->GetResource().GetFormat());
           rt_attachment_descs[i].samples = VK_SAMPLE_COUNT_1_BIT;

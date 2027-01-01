@@ -57,13 +57,13 @@ namespace RayGene3D
     };
     validate(this->rt_attachments);
     validate(this->ds_attachments);
-    for (const auto& item : this->rt_attachments) ++item.view->bindings;
-    for (const auto& item : this->ds_attachments) ++item.view->bindings;
+    for (const auto& item : this->rt_attachments) item.view->AddBinding();
+    for (const auto& item : this->ds_attachments) item.view->AddBinding();
   }
 
   Pass::~Pass()
   {
-    for (const auto& item : rt_attachments) if (item.view) --item.view->bindings;
-    for (const auto& item : ds_attachments) if (item.view) --item.view->bindings;
+    for (const auto& item : rt_attachments) if (item.view) item.view->RemoveBinding();
+    for (const auto& item : ds_attachments) if (item.view) item.view->RemoveBinding();
   }
 }
