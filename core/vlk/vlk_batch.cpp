@@ -31,13 +31,12 @@ THE SOFTWARE.
 #include "vlk_config.h"
 #include "vlk_pass.h"
 #include "vlk_device.h"
-#include "vlk_fault.h"
 #include <stdexcept>
 #include "vlk_view.h"
 
 namespace RayGene3D
 {
-  void VLKBatch::Initialize()
+  void VLKBatch::PrepareBindings()
   {
     auto config = reinterpret_cast<VLKConfig*>(&this->GetConfig());
     auto pass = reinterpret_cast<VLKPass*>(&config->GetPass());
@@ -117,7 +116,7 @@ namespace RayGene3D
         create_info.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
         create_info.unnormalizedCoordinates = VK_FALSE;
 
-        BLAST_ASSERT(VK_SUCCESS == vkCreateSampler(device->GetDevice(), &create_info, nullptr, &sampler_states.at(i)));
+        BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, sampler_states.at(i)));
       }
     }
 
@@ -144,20 +143,8 @@ namespace RayGene3D
         vkDestroyAccelerationStructureKHR = reinterpret_cast<PFN_vkDestroyAccelerationStructureKHR>(vkGetDeviceProcAddr(device->GetDevice(), "vkDestroyAccelerationStructureKHR"));
       }
 
-      {
-        VkCommandBufferAllocateInfo allocate_info = {};
-        allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocate_info.commandPool = device->GetCommandPool();
-        allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocate_info.commandBufferCount = 1;
-        BLAST_ASSERT(VK_SUCCESS == vkAllocateCommandBuffers(device->GetDevice(), &allocate_info, &command_buffer));
-
-        VkFenceCreateInfo create_info = {};
-        create_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        create_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        BLAST_ASSERT(VK_SUCCESS == vkCreateFence(device->GetDevice(), &create_info, nullptr, &fence));
-      }
-
+      const auto commands = device->AllocateCommandBuffer();
+      const auto command_buffer = commands.get();
       VkCommandBufferBeginInfo beginInfo = {};
       beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
       BLAST_ASSERT(VK_SUCCESS == vkBeginCommandBuffer(command_buffer, &beginInfo));
@@ -229,22 +216,23 @@ namespace RayGene3D
             const auto size = sizes_info.accelerationStructureSize;
             const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
             blas_buffer = device->CreateBuffer((std::string("raytracing_blas_buffer_") + std::to_string(i)).c_str(), size, usage);
-            const auto requirements = device->GetRequirements(blas_buffer);
+            const auto requirements = device->GetRequirements(blas_buffer.get());
             const auto flags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
             const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
             blas_memory = device->AllocateMemory(requirements.size, index, true);
 
-            BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), blas_buffer, blas_memory, 0));
+            BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), blas_buffer.get(), blas_memory.get(), 0));
           }
 
           VkAccelerationStructureCreateInfoKHR create_info{};
           create_info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
           create_info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
           create_info.size = sizes_info.accelerationStructureSize;
-          create_info.buffer = blas_buffer;
-          BLAST_ASSERT(VK_SUCCESS == vkCreateAccelerationStructureKHR(device->GetDevice(), &create_info, nullptr, &blas_item));
+          create_info.buffer = blas_buffer.get();
+          BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, blas_item,
+            vkCreateAccelerationStructureKHR, vkDestroyAccelerationStructureKHR));
 
-          geometry_info.dstAccelerationStructure = blas_item;
+          geometry_info.dstAccelerationStructure = blas_item.get();
 
           const VkAccelerationStructureBuildRangeInfoKHR* range_info_ptr = &range_info;
           vkCmdBuildAccelerationStructuresKHR(command_buffer, 1, &geometry_info, &range_info_ptr);
@@ -267,7 +255,7 @@ namespace RayGene3D
         {
           VkAccelerationStructureDeviceAddressInfoKHR address_info{};
           address_info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
-          address_info.accelerationStructure = blas_items[i];
+          address_info.accelerationStructure = blas_items[i].get();
           const auto blas_address = vkGetAccelerationStructureDeviceAddressKHR(device->GetDevice(), &address_info);
 
           VkTransformMatrixKHR transformMatrix = {
@@ -283,26 +271,26 @@ namespace RayGene3D
           const auto size = instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
           const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
           instances_buffer = device->CreateBuffer("raytracing_instance_buffer", size, usage);
-          const auto requirements = device->GetRequirements(instances_buffer);
+          const auto requirements = device->GetRequirements(instances_buffer.get());
           const auto flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
           const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
           instances_memory = device->AllocateMemory(requirements.size, index, true);
 
-          BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), instances_buffer, instances_memory, 0));
+          BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), instances_buffer.get(), instances_memory.get(), 0));
         }
 
         {
           void* mapped{ nullptr };
-          BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device->GetDevice(), instances_memory, 0, VK_WHOLE_SIZE, 0, &mapped));
+          BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device->GetDevice(), instances_memory.get(), 0, VK_WHOLE_SIZE, 0, &mapped));
           memcpy(mapped, instances.data(), instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
-          vkUnmapMemory(device->GetDevice(), instances_memory);
+          vkUnmapMemory(device->GetDevice(), instances_memory.get());
         }
 
         VkAccelerationStructureGeometryKHR structure_geometry{};
         structure_geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
         structure_geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
         structure_geometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
-        structure_geometry.geometry.instances.data.deviceAddress = device->GetAddress(instances_buffer);
+        structure_geometry.geometry.instances.data.deviceAddress = device->GetAddress(instances_buffer.get());
 
         VkAccelerationStructureBuildRangeInfoKHR range_info{};
         range_info.primitiveCount = uint32_t(instances.size());
@@ -332,22 +320,23 @@ namespace RayGene3D
           const auto size = sizes_info.accelerationStructureSize;
           const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
           tlas_buffer = device->CreateBuffer("raytracing_tlas_buffer", size, usage);
-          const auto requirements = device->GetRequirements(tlas_buffer);
+          const auto requirements = device->GetRequirements(tlas_buffer.get());
           const auto flags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
           const auto index = device->GetMemoryIndex(flags, requirements.memoryTypeBits);
           tlas_memory = device->AllocateMemory(requirements.size, index, true);
 
-          BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), tlas_buffer, tlas_memory, 0));
+          BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), tlas_buffer.get(), tlas_memory.get(), 0));
         }
 
         VkAccelerationStructureCreateInfoKHR create_info = {};
         create_info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
         create_info.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
         create_info.size = sizes_info.accelerationStructureSize;
-        create_info.buffer = tlas_buffer;
-        BLAST_ASSERT(VK_SUCCESS == vkCreateAccelerationStructureKHR(device->GetDevice(), &create_info, nullptr, &tlas_item));
+        create_info.buffer = tlas_buffer.get();
+        BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, tlas_item,
+          vkCreateAccelerationStructureKHR, vkDestroyAccelerationStructureKHR));
 
-        geometry_info.dstAccelerationStructure = tlas_item;
+        geometry_info.dstAccelerationStructure = tlas_item.get();
 
         const VkAccelerationStructureBuildRangeInfoKHR* range_info_ptr = &range_info;
         vkCmdBuildAccelerationStructuresKHR(command_buffer, 1, &geometry_info, &range_info_ptr);
@@ -376,7 +365,7 @@ namespace RayGene3D
       if (idle == VK_ERROR_DEVICE_LOST) device->DeviceLost("vkQueueWaitIdle-acceleration");
       BLAST_ASSERT(idle == VK_SUCCESS);
 
-      as_items.push_back(tlas_item);
+      as_items.push_back(tlas_item.get());
     }
     
 
@@ -400,14 +389,10 @@ namespace RayGene3D
       poolCreateInfo.poolSizeCount = uint32_t(pool_sizes.size());
       poolCreateInfo.pPoolSizes = pool_sizes.data();
       poolCreateInfo.maxSets = uint32_t(sets.size());
-      BLAST_ASSERT(VK_SUCCESS == vkCreateDescriptorPool(device->GetDevice(), &poolCreateInfo, nullptr, &pool));
+      BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), poolCreateInfo, pool));
     }
 
     {
-      tables.resize(1, nullptr); //Currently only one descriptor set batch (table)
-      auto& table = tables[0];
-      table = {};
-
       std::vector<VkDescriptorSetLayoutBinding> bindings;
       {
         std::vector<VkDescriptorSetLayoutBinding> descriptors(samplers.size());
@@ -519,18 +504,19 @@ namespace RayGene3D
       create_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
       create_info.bindingCount = uint32_t(bindings.size());
       create_info.pBindings = bindings.data();
-      BLAST_ASSERT(VK_SUCCESS == vkCreateDescriptorSetLayout(device->GetDevice(), &create_info, nullptr, &table));
+      BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, table));
     }
 
 
     {
+      const auto set_layout = table.get();
       for (uint32_t i = 0; i < uint32_t(sets.size()); ++i)
       {
         VkDescriptorSetAllocateInfo allocate_info = {};
         allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        allocate_info.descriptorPool = pool;
-        allocate_info.descriptorSetCount = uint32_t(tables.size());
-        allocate_info.pSetLayouts = tables.data();
+        allocate_info.descriptorPool = pool.get();
+        allocate_info.descriptorSetCount = 1;
+        allocate_info.pSetLayouts = &set_layout;
         BLAST_ASSERT(VK_SUCCESS == vkAllocateDescriptorSets(device->GetDevice(), &allocate_info, &sets[i]));
       }
 
@@ -539,9 +525,9 @@ namespace RayGene3D
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         create_info.pushConstantRangeCount = uint32_t(constants.size());
         create_info.pPushConstantRanges = constants.data();
-        create_info.setLayoutCount = uint32_t(tables.size());
-        create_info.pSetLayouts = tables.data();
-        BLAST_ASSERT(VK_SUCCESS == vkCreatePipelineLayout(device->GetDevice(), &create_info, nullptr, &layout));
+        create_info.setLayoutCount = 1;
+        create_info.pSetLayouts = &set_layout;
+        BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, layout));
       }
     }
 
@@ -555,7 +541,7 @@ namespace RayGene3D
       for (uint32_t i = 0; i < uint32_t(descriptors.size()); ++i)
       {
         auto& image_info = image_infos.at(i);
-        image_info.sampler = sampler_states.at(i);
+        image_info.sampler = sampler_states.at(i).get();
         image_info.imageView = nullptr;
         image_info.imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -776,16 +762,18 @@ namespace RayGene3D
       create_info.pDepthStencilState  = &config->GetDepthstencilState();
       create_info.pColorBlendState    = &config->GetColorblendState();
       create_info.pDynamicState       = nullptr;
-      create_info.layout              = layout;
+      create_info.layout              = layout.get();
       create_info.renderPass          = pass->GetRenderPass();
       create_info.subpass             = 0;
       create_info.basePipelineHandle  = VK_NULL_HANDLE;
       create_info.basePipelineIndex   = -1;
+      VkPipeline created{};
       const auto result = VulkanCreationResult(name.c_str(), [&] {
-        return vkCreateGraphicsPipelines(device->GetDevice(), VK_NULL_HANDLE, 1, &create_info, nullptr, &pipeline);
+        return vkCreateGraphicsPipelines(device->GetDevice(), VK_NULL_HANDLE, 1, &create_info, nullptr, &created);
       });
       if (result != VK_SUCCESS)
         throw std::runtime_error("vkCreateGraphicsPipelines failed for " + name + " (VkResult " + std::to_string(result) + ")");
+      pipeline = VLKPipelineHandle(created, { device->GetDevice() });
     }
 
     if (pass->GetType() == Pass::TYPE_COMPUTE)
@@ -794,14 +782,16 @@ namespace RayGene3D
       create_info.sType               = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
       create_info.flags               = 0;
       create_info.stage               = config->GetStageArray()[0];
-      create_info.layout              = layout;
+      create_info.layout              = layout.get();
       create_info.basePipelineHandle  = VK_NULL_HANDLE;
       create_info.basePipelineIndex   = -1;
+      VkPipeline created{};
       const auto result = VulkanCreationResult(name.c_str(), [&] {
-        return vkCreateComputePipelines(device->GetDevice(), VK_NULL_HANDLE, 1, &create_info, nullptr, &pipeline);
+        return vkCreateComputePipelines(device->GetDevice(), VK_NULL_HANDLE, 1, &create_info, nullptr, &created);
       });
       if (result != VK_SUCCESS)
         throw std::runtime_error("vkCreateComputePipelines failed for " + name + " (VkResult " + std::to_string(result) + ")");
+      pipeline = VLKPipelineHandle(created, { device->GetDevice() });
     }
 
     if (pass->GetType() == Pass::TYPE_TRACING && device->GetRayTracingSupported())
@@ -814,13 +804,15 @@ namespace RayGene3D
       create_info.groupCount                    = config->GetGroupCount();
       create_info.pGroups                       = config->GetGroupArray();
       create_info.maxPipelineRayRecursionDepth  = 1;
-      create_info.layout                        = layout;
+      create_info.layout                        = layout.get();
       create_info.basePipelineHandle            = VK_NULL_HANDLE;
+      VkPipeline created{};
       const auto result = VulkanCreationResult(name.c_str(), [&] {
-        return vkCreateRayTracingPipelinesKHR(device->GetDevice(), {}, VK_NULL_HANDLE, 1, &create_info, nullptr, &pipeline);
+        return vkCreateRayTracingPipelinesKHR(device->GetDevice(), {}, VK_NULL_HANDLE, 1, &create_info, nullptr, &created);
       });
       if (result != VK_SUCCESS)
         throw std::runtime_error("vkCreateRayTracingPipelinesKHR failed for " + name + " (VkResult " + std::to_string(result) + ")");
+      pipeline = VLKPipelineHandle(created, { device->GetDevice() });
 
       const auto binding_size = device->GetTracingProperties().shaderGroupHandleSize;
       const auto binding_align = device->GetTracingProperties().shaderGroupBaseAlignment;
@@ -829,20 +821,20 @@ namespace RayGene3D
         const auto size = config->GetGroupCount() * binding_align;
         const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR;
         table_buffer = device->CreateBuffer("raytracing_table_buffer", size, usage);
-        const auto requirements = device->GetRequirements(table_buffer);
+        const auto requirements = device->GetRequirements(table_buffer.get());
         const auto property = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         const auto index = device->GetMemoryIndex(property, requirements.memoryTypeBits);
         table_memory = device->AllocateMemory(requirements.size, index, true);
 
-        BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), table_buffer, table_memory, 0));
+        BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device->GetDevice(), table_buffer.get(), table_memory.get(), 0));
       }
 
       std::vector<uint8_t> binding_data(config->GetGroupCount() * binding_align);
-      BLAST_ASSERT(VK_SUCCESS == vkGetRayTracingShaderGroupHandlesKHR(device->GetDevice(), pipeline, 0,
+      BLAST_ASSERT(VK_SUCCESS == vkGetRayTracingShaderGroupHandlesKHR(device->GetDevice(), pipeline.get(), 0,
         config->GetGroupCount(), config->GetGroupCount() * binding_align, binding_data.data()));
 
       uint8_t* mapped = nullptr;
-      BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device->GetDevice(), table_memory, 0, VK_WHOLE_SIZE, 0, (void**)&mapped));
+      BLAST_ASSERT(VK_SUCCESS == vkMapMemory(device->GetDevice(), table_memory.get(), 0, VK_WHOLE_SIZE, 0, (void**)&mapped));
       for (uint32_t i = 0; i < config->GetGroupCount(); ++i)
       {
         memcpy(mapped + i * binding_align, binding_data.data() + i * binding_size, binding_size);
@@ -852,15 +844,15 @@ namespace RayGene3D
           static_cast<unsigned long long>(temp[0]), static_cast<unsigned long long>(temp[1]),
           static_cast<unsigned long long>(temp[2]), static_cast<unsigned long long>(temp[3]));
       }
-      vkUnmapMemory(device->GetDevice(), table_memory);
+      vkUnmapMemory(device->GetDevice(), table_memory.get());
 
 
       if (config->GetGroupCount() > 0)
-        rgen_region = { device->GetAddress(table_buffer) + 0 * binding_align, binding_align, binding_align };
+        rgen_region = { device->GetAddress(table_buffer.get()) + 0 * binding_align, binding_align, binding_align };
       if (config->GetGroupCount() > 1)
-        miss_region = { device->GetAddress(table_buffer) + 1 * binding_align, binding_align, binding_align };
+        miss_region = { device->GetAddress(table_buffer.get()) + 1 * binding_align, binding_align, binding_align };
       if (config->GetGroupCount() > 2)
-        xhit_region = { device->GetAddress(table_buffer) + 2 * binding_align, binding_align, binding_align };
+        xhit_region = { device->GetAddress(table_buffer.get()) + 2 * binding_align, binding_align, binding_align };
     }
   }
 
@@ -874,11 +866,11 @@ namespace RayGene3D
 
     if (pass->GetType() == Pass::TYPE_GRAPHIC)
     {
-      vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+      vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.get());
 
       if (sb_views.empty())
       {
-        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, sets.size(), sets.data(), 0, nullptr);
+        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout.get(), 0, sets.size(), sets.data(), 0, nullptr);
       }
 
       for (const auto& entity : entities)
@@ -893,7 +885,7 @@ namespace RayGene3D
           {
             sb_offsets[i] = entity.sb_offset ? entity.sb_offset.value()[i] : 0u;
           }
-          vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, sets.size(), sets.data(), sb_count, sb_offsets);
+          vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout.get(), 0, sets.size(), sets.data(), sb_count, sb_offsets);
         }
 
         if (config->UseMeshPipeline() && device->GetMeshShaderSupported())
@@ -991,11 +983,11 @@ namespace RayGene3D
 
     if (pass->GetType() == Pass::TYPE_COMPUTE)
     {
-      vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+      vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.get());
 
       if (sb_views.empty())
       {
-        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, sets.size(), sets.data(), 0, nullptr);
+        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout.get(), 0, sets.size(), sets.data(), 0, nullptr);
       }
 
       for (const auto& chunk : entities)
@@ -1010,7 +1002,7 @@ namespace RayGene3D
           {
             sb_offsets[i] = chunk.sb_offset ? chunk.sb_offset.value()[i] : 0u;
           }
-          vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, sets.size(), sets.data(), sb_count, sb_offsets);
+          vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout.get(), 0, sets.size(), sets.data(), sb_count, sb_offsets);
         }
 
         if (chunk.arg_view)
@@ -1033,11 +1025,11 @@ namespace RayGene3D
 
     if (pass->GetType() == Pass::TYPE_TRACING && device->GetRayTracingSupported())
     {
-      vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline);
+      vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline.get());
 
       if (sb_views.empty())
       {
-        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, layout, 0, sets.size(), sets.data(), 0, nullptr);
+        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, layout.get(), 0, sets.size(), sets.data(), 0, nullptr);
       }
 
       //const auto grid_x = subset.vtx_or_grid_x.length;
@@ -1050,134 +1042,21 @@ namespace RayGene3D
     }
   }
 
-  void VLKBatch::Discard()
-  {
-    if (discarded) return;
-    discarded = true;
-
-    //for (auto& command : commands)
-    //{
-    //  command->Discard();
-    //}
-
-    auto config = reinterpret_cast<VLKConfig*>(&this->GetConfig());
-    auto pass = reinterpret_cast<VLKPass*>(&config->GetPass());
-    auto device = reinterpret_cast<VLKDevice*>(&pass->GetDevice());
-
-    //RTX section
-    if (pipeline)
-    {
-      vkDestroyPipeline(device->GetDevice(), pipeline, nullptr);
-      pipeline = nullptr;
-    }
-    if (pool)
-    {
-      vkDestroyDescriptorPool(device->GetDevice(), pool, nullptr);
-      pool = nullptr;
-    }
-    if (layout)
-    {
-      vkDestroyPipelineLayout(device->GetDevice(), layout, nullptr);
-      layout = nullptr;
-    }
-    for (auto table : tables)
-      if (table) vkDestroyDescriptorSetLayout(device->GetDevice(), table, nullptr);
-    tables.clear();
-    for (auto sampler : sampler_states)
-      if (sampler) vkDestroySampler(device->GetDevice(), sampler, nullptr);
-    sampler_states.clear();
-
-    if (table_buffer)
-    {
-      vkDestroyBuffer(device->GetDevice(), table_buffer, nullptr); table_buffer = nullptr;
-    }
-
-    if (table_memory)
-    {
-      vkFreeMemory(device->GetDevice(), table_memory, nullptr); table_memory = nullptr;
-    }
-
-    if (fence)
-    {
-      vkDestroyFence(device->GetDevice(), fence, nullptr); fence = nullptr;
-    }
-
-    if (command_buffer)
-    {
-      vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &command_buffer); command_buffer = nullptr;
-    }
-
-    if (tlas_item)
-    {
-      vkDestroyAccelerationStructureKHR(device->GetDevice(), tlas_item, nullptr); tlas_item = nullptr;
-    }
-
-    if (tlas_buffer)
-    {
-      vkDestroyBuffer(device->GetDevice(), tlas_buffer, nullptr); tlas_buffer = nullptr;
-    }
-
-    if (tlas_memory)
-    {
-      vkFreeMemory(device->GetDevice(), tlas_memory, nullptr); tlas_memory = nullptr;
-    }
-
-    if (instances_buffer)
-    {
-      vkDestroyBuffer(device->GetDevice(), instances_buffer, nullptr); instances_buffer = nullptr;
-    }
-
-    if (instances_memory)
-    {
-      vkFreeMemory(device->GetDevice(), instances_memory, nullptr); instances_memory = nullptr;
-    }
-
-    for (auto& blas_item : blas_items)
-    {
-      if (blas_item)
-      {
-        vkDestroyAccelerationStructureKHR(device->GetDevice(), blas_item, nullptr); blas_item = nullptr;
-      }
-    }
-    blas_items.clear();
-
-    for (auto& blas_buffer : blas_buffers)
-    {
-      if (blas_buffer)
-      {
-        vkDestroyBuffer(device->GetDevice(), blas_buffer, nullptr); blas_buffer = nullptr;
-      }
-    }
-    blas_buffers.clear();
-
-    for (auto& blas_memory : blas_memories)
-    {
-      if (blas_memory)
-      {
-        vkFreeMemory(device->GetDevice(), blas_memory, nullptr); blas_memory = nullptr;
-      }
-    }
-    blas_memories.clear();
-  }
-
   VLKBatch::VLKBatch(const std::string& name,
     Config& config,
     const std::pair<const Entity*, size_t>& entities,
     const std::pair<const Sampler*, size_t>& samplers,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wb_views
+    const std::pair<const ViewBinding*, size_t>& ub_views,
+    const std::pair<const ViewBinding*, size_t>& sb_views,
+    const std::pair<const ViewBinding*, size_t>& ri_views,
+    const std::pair<const ViewBinding*, size_t>& wi_views,
+    const std::pair<const ViewBinding*, size_t>& rb_views,
+    const std::pair<const ViewBinding*, size_t>& wb_views
   )
     : Batch(name, config, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views)
   {
-    InitializeVulkanObject(*this);
+    PrepareBindings();
   }
 
-  VLKBatch::~VLKBatch()
-  {
-    VLKBatch::Discard();
-  }
+  VLKBatch::~VLKBatch() = default;
 }

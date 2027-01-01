@@ -34,12 +34,16 @@ THE SOFTWARE.
 #include <dxgi.h>
 #include <d3d11_1.h>
 
+#include <wrl/client.h>
+
 namespace RayGene3D
 {
   class D11Batch : public Batch
   {
   protected:
-    std::vector<ID3D11SamplerState*> sampler_states;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11SamplerState>> sampler_states;
+    // D3D11 binds an array of borrowed interface pointers.
+    std::vector<ID3D11SamplerState*> sampler_items;
 
   protected:
     std::vector<ID3D11Buffer*> ub_items;
@@ -48,31 +52,32 @@ namespace RayGene3D
     std::vector<ID3D11UnorderedAccessView*> wr_items;
 
   //public:
-  //  const std::shared_ptr<Mesh>& CreateMesh(const std::string& name,
+  //  Mesh& CreateMesh(const std::string& name,
   //    const std::pair<const Mesh::Subset*, uint32_t>& subsets,
-  //    const std::pair<const std::shared_ptr<View>*, uint32_t>& vtx_views = {},
-  //    const std::pair<const std::shared_ptr<View>*, uint32_t>& idx_views = {}
+  //    const std::pair<const ViewBinding*, uint32_t>& vtx_views = {},
+  //    const std::pair<const ViewBinding*, uint32_t>& idx_views = {}
   //  ) override
   //  {
-  //    return meshes.emplace_back(new D11Mesh(name, *this, subsets, vtx_views, idx_views));
+  //    return meshes.emplace_back(std::make_shared<D11Mesh>(name, *this, subsets, vtx_views, idx_views));
   //  }
 
+  private:
+    void PrepareBindings();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     D11Batch(const std::string& name,
       Config& config,
       const std::pair<const Entity*, size_t>& entities,
       const std::pair<const Sampler*, size_t>& samplers = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views = {}
+      const std::pair<const ViewBinding*, size_t>& ub_views = {},
+      const std::pair<const ViewBinding*, size_t>& sb_views = {},
+      const std::pair<const ViewBinding*, size_t>& ri_views = {},
+      const std::pair<const ViewBinding*, size_t>& wi_views = {},
+      const std::pair<const ViewBinding*, size_t>& rb_views = {},
+      const std::pair<const ViewBinding*, size_t>& wb_views = {}
     );
     virtual ~D11Batch();
   };

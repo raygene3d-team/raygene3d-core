@@ -35,6 +35,7 @@ THE SOFTWARE.
 #pragma comment (lib, "d3d12.lib")
 
 #include <dxc/dxcapi.h>
+#include <wrl/client.h>
 
 namespace RayGene3D
 {
@@ -42,34 +43,30 @@ namespace RayGene3D
   {
   private:
     IDxcUtils* utils;
-    std::string path;
-    std::unordered_set<std::string> includees;
+    std::wstring path;
+    std::unordered_set<std::wstring> includees;
 
   public:
     virtual HRESULT LoadSource(LPCWSTR w_name, IDxcBlob** blob) override
     {
-      IDxcBlobEncoding* encoding{ nullptr };
-
-      auto name = new char[256];
-      wcstombs(name, w_name, 256);
-      const auto includee = path + std::string(name);
-
-      if (includees.find(includee) != includees.cend())
+      *blob = nullptr;
+      try
       {
+        const auto includee = path + w_name;
+        Microsoft::WRL::ComPtr<IDxcBlobEncoding> encoding;
         static const char dummy[] = " ";
-        BLAST_ASSERT(S_OK == utils->CreateBlobFromPinned(dummy, std::size(dummy), DXC_CP_ACP, &encoding));
-      }
-      else
-      {
-        wchar_t* w_includee = new wchar_t[256];
-        mbstowcs(w_includee, includee.c_str(), 256);
-
-        BLAST_ASSERT(S_OK == utils->LoadFile(w_includee, DXC_CP_ACP, &encoding));
+        const HRESULT hr = includees.contains(includee)
+          ? utils->CreateBlobFromPinned(dummy, std::size(dummy), DXC_CP_ACP, encoding.GetAddressOf())
+          : utils->LoadFile(includee.c_str(), nullptr, encoding.GetAddressOf());
+        if (FAILED(hr)) return hr;
         includees.insert(includee);
+        *blob = encoding.Detach();
+        return S_OK;
       }
-
-      *blob = encoding;
-      return S_OK;
+      catch (...)
+      {
+        return E_OUTOFMEMORY;
+      }
     }
 
   public:
@@ -78,44 +75,31 @@ namespace RayGene3D
     virtual HRESULT QueryInterface(REFIID riid, void** ppvObject) override { return E_NOINTERFACE; }
 
   public:
-    D12Includer(IDxcUtils* utils, const std::string& path) : IDxcIncludeHandler(), utils(utils), path(path) {}
+    D12Includer(IDxcUtils* utils, const std::string& path) : IDxcIncludeHandler(), utils(utils), path(std::filesystem::path(path).wstring()) {}
     virtual ~D12Includer() {}
   };
 
   static void D12Compile(const char* name, const std::string& source, const std::string& path, const std::string& file,
     const char* entry, const char* target, std::map<std::string, std::string> defines, std::vector<char>& bytecode)
   {
-    wchar_t* w_name = new wchar_t[64];
-    mbstowcs(w_name, name, 64);
+    using Microsoft::WRL::ComPtr;
+    const auto w_name = std::filesystem::path(name).wstring();
+    const auto w_entry = std::filesystem::path(entry).wstring();
+    const auto w_target = std::filesystem::path(target).wstring();
 
-    wchar_t* w_filepath = new wchar_t[256];
-    mbstowcs(w_filepath, (path + file).c_str(), 256);
-
-    wchar_t* w_entry = new wchar_t[16];
-    mbstowcs(w_entry, entry, 16);
-
-    wchar_t* w_target = new wchar_t[16];
-    mbstowcs(w_target, target, 16);
-
-    IDxcUtils* utils{ nullptr };
-    BLAST_ASSERT(S_OK == DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils)));
-
-    IDxcIncludeHandler* include_handler{ nullptr };
-    include_handler = new D12Includer(utils, path);
-    include_handler->AddRef();
-
-    IDxcBlobEncoding* blob_encoding{ nullptr };
-     if (source.empty())
-     {
-       BLAST_ASSERT(S_OK == utils->LoadFile(w_filepath, DXC_CP_ACP, &blob_encoding));
-     }
-     else
-     {
-       BLAST_ASSERT(S_OK == utils->CreateBlobFromPinned(source.c_str(), uint32_t(source.size()), DXC_CP_ACP, &blob_encoding));
-     }
-
-    //auto data = encoding->GetBufferPointer();
-    //auto size = encoding->GetBufferSize();
+    ComPtr<IDxcUtils> utils;
+    BLAST_ASSERT(S_OK == DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(utils.GetAddressOf())));
+    D12Includer include_handler(utils.Get(), path);
+    ComPtr<IDxcBlobEncoding> blob_encoding;
+    if (source.empty())
+    {
+      const std::filesystem::path filepath(path + file);
+      BLAST_ASSERT(S_OK == utils->LoadFile(filepath.c_str(), nullptr, blob_encoding.GetAddressOf()));
+    }
+    else
+    {
+      BLAST_ASSERT(S_OK == utils->CreateBlobFromPinned(source.c_str(), uint32_t(source.size()), DXC_CP_ACP, blob_encoding.GetAddressOf()));
+    }
 
     const wchar_t* args[] =
     {
@@ -142,39 +126,28 @@ namespace RayGene3D
   //  m.Value = defines[i].second.c_str();
   //}
 
-    IDxcCompiler* compiler{ nullptr };
-    BLAST_ASSERT(S_OK == DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)));
+    ComPtr<IDxcCompiler> compiler;
+    BLAST_ASSERT(S_OK == DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(compiler.GetAddressOf())));
 
-    IDxcOperationResult* result{ nullptr };
-    BLAST_ASSERT(S_OK == compiler->Compile(blob_encoding,
-      w_name, w_entry, w_target,
-      args, std::size(args), 
-      nullptr, 0, 
-      include_handler, &result));
-
-    if (compiler) { compiler->Release(); compiler = nullptr; }
-    if (blob_encoding) { blob_encoding->Release(); blob_encoding = nullptr; }
-    if (include_handler) { include_handler->Release(); include_handler = nullptr; }
-
-    if (utils) { utils->Release(); utils = nullptr; }
-
+    ComPtr<IDxcOperationResult> result;
+    BLAST_ASSERT(S_OK == compiler->Compile(blob_encoding.Get(),
+      w_name.c_str(), w_entry.c_str(), w_target.c_str(),
+      args, std::size(args), nullptr, 0, &include_handler, result.GetAddressOf()));
 
     HRESULT hr{ S_OK };
     BLAST_ASSERT(S_OK == result->GetStatus(&hr));
     if (hr != S_OK)
     {
-      IDxcBlobEncoding* error{ nullptr };
-      BLAST_ASSERT(S_OK == result->GetErrorBuffer(&error));
+      ComPtr<IDxcBlobEncoding> error;
+      BLAST_ASSERT(S_OK == result->GetErrorBuffer(error.GetAddressOf()));
       BLAST_LOG("DXCompiler output: \n%s", reinterpret_cast<char*>(error->GetBufferPointer()));
-      if(error) error->Release();
       return;
     }
 
-    IDxcBlob* output{ nullptr };
-    result->GetResult(&output);
+    ComPtr<IDxcBlob> output;
+    BLAST_ASSERT(S_OK == result->GetResult(output.GetAddressOf()));
 
     bytecode.assign(reinterpret_cast<char*>(output->GetBufferPointer()), reinterpret_cast<char*>(output->GetBufferPointer()) + output->GetBufferSize());
-    output->Release();
   }
 
 
@@ -268,7 +241,7 @@ namespace RayGene3D
   //}
 
 
-  void D12Config::Initialize()
+  void D12Config::CompileShaders()
   {
     auto pass = reinterpret_cast<D12Pass*>(&this->GetPass());
     auto device = reinterpret_cast<D12Device*>(&pass->GetDevice());
@@ -687,9 +660,6 @@ namespace RayGene3D
     }
   }
 
-  void D12Config::Discard()
-  {
-  }
 
   D12Config::D12Config(const std::string& name,
     Pass& pass,
@@ -702,7 +672,7 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, source, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    D12Config::Initialize();
+    CompileShaders();
   }
 
   D12Config::D12Config(const std::string& name,
@@ -717,11 +687,8 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    D12Config::Initialize();
+    CompileShaders();
   }
 
-  D12Config::~D12Config()
-  {
-    D12Config::Discard();
-  }
+  D12Config::~D12Config() = default;
 }

@@ -154,6 +154,7 @@ namespace RayGene3D
   {
     struct Includee
     {
+      shaderc_include_result result{};
       std::string name;
       std::string content;
     };
@@ -167,7 +168,7 @@ namespace RayGene3D
       const std::filesystem::path base_path = std::filesystem::path(requesting_source).parent_path();
       const std::filesystem::path full_path = (base_path / requested_source).lexically_normal();
 
-      auto includee = new Includee;
+      auto includee = std::make_unique<Includee>();
       includee->name = full_path.string();
 
       std::fstream fs;
@@ -176,13 +177,13 @@ namespace RayGene3D
       ss << fs.rdbuf();
       includee->content = std::move(ss.str());
 
-      auto result = new shaderc_include_result;
-      result->user_data = includee;
+      auto* result = &includee->result;
       result->source_name = includee->name.c_str();
       result->source_name_length = includee->name.size();
       result->content = includee->content.c_str();
       result->content_length = includee->content.size();
 
+      result->user_data = includee.release();
       return result;
     }
 
@@ -190,9 +191,7 @@ namespace RayGene3D
     {
       if (result)
       {
-        auto includee = reinterpret_cast<Includee*>(result->user_data);
-        if (includee) delete includee;
-        result->user_data = nullptr;
+        delete static_cast<Includee*>(result->user_data);
       }
     }
 
@@ -306,7 +305,7 @@ namespace RayGene3D
     return msl.compile();
   }
 
-  void MTLConfig::Initialize()
+  void MTLConfig::CompileShaders()
   {
     auto pass = reinterpret_cast<MTLPass*>(&this->GetPass());
     auto device = reinterpret_cast<MTLDevice*>(&pass->GetDevice());
@@ -335,7 +334,6 @@ namespace RayGene3D
     if (compilation & COMPILATION_COMP)
     {
       std::vector<uint32_t> spirv;
-      // create_library returns +1; the member takes ownership and Discard() releases it.
       library = create_library("comp", spirv);
 
       // Threadgroup size must match the kernel's local_size (Vulkan workgroup size).
@@ -345,12 +343,10 @@ namespace RayGene3D
         reflect.get_execution_mode_argument(spv::ExecutionModeLocalSize, 1),
         reflect.get_execution_mode_argument(spv::ExecutionModeLocalSize, 2) };
 
-      // newFunctionWithName returns +1; the member takes ownership.
       kernel_function = [library newFunctionWithName:@"main0"];
       BLAST_ASSERT(kernel_function != nil);
 
       NSError* pipeline_error = nil;
-      // newComputePipelineStateWithFunction returns +1; the member takes ownership.
       pipeline = [mtl_device newComputePipelineStateWithFunction:kernel_function error:&pipeline_error];
       BLAST_ASSERT(pipeline != nil);
     }
@@ -360,9 +356,7 @@ namespace RayGene3D
     {
       std::vector<uint32_t> vert_spirv;
       std::vector<uint32_t> frag_spirv;
-      // create_library returns +1; the members take ownership.
       library = create_library("vert", vert_spirv);
-      // newFunctionWithName returns +1; the members take ownership.
       vertex_function = [library newFunctionWithName:@"main0"];
       BLAST_ASSERT(vertex_function != nil);
 
@@ -373,7 +367,6 @@ namespace RayGene3D
         BLAST_ASSERT(fragment_function != nil);
       }
 
-      // alloc/init returns +1; released manually once the pipeline is created.
       MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
       desc.vertexFunction = vertex_function;
       desc.fragmentFunction = fragment_function;
@@ -429,7 +422,6 @@ namespace RayGene3D
 
       desc.vertexDescriptor = build_vertex_descriptor(ia_state);
 
-      // newRenderPipelineStateWithDescriptor returns +1; the member takes ownership.
       NSError* pipeline_error = nil;
       pipeline = [mtl_device newRenderPipelineStateWithDescriptor:desc error:&pipeline_error];
       if (pipeline == nil)
@@ -437,17 +429,14 @@ namespace RayGene3D
         BLAST_ERROR("MTL render pipeline failed (%s): %s", name.c_str(), [[pipeline_error localizedDescription] UTF8String]);
       }
       BLAST_ASSERT(pipeline != nil);
-      [desc release];
 
       // Depth test and write come from DSState, as in the Vulkan/D3D12 backends. Without a depth-stencil
       // state Metal does no depth test, so the skybox (depth EQUAL at z=1) overwrites the geometry.
       MTLDepthStencilDescriptor* ds_desc = [[MTLDepthStencilDescriptor alloc] init];
       ds_desc.depthCompareFunction = ds_state.depth_enabled ? get_compare_function(ds_state.depth_comparison) : MTLCompareFunctionAlways;
       ds_desc.depthWriteEnabled = ds_state.depth_enabled && ds_state.depth_write;
-      // newDepthStencilStateWithDescriptor returns +1; the member takes ownership.
       depth_stencil_state = [mtl_device newDepthStencilStateWithDescriptor:ds_desc];
       BLAST_ASSERT(depth_stencil_state != nil);
-      [ds_desc release];
     }
 
     // Mesh stage: HLSL -> SPIR-V (DXC) -> MSL 3.0 (SPIRV-Cross) -> MTLLibrary, paired with the fragment stage in a mesh pipeline.
@@ -455,7 +444,6 @@ namespace RayGene3D
     {
       std::vector<uint32_t> mesh_spirv;
       std::vector<uint32_t> frag_spirv;
-      // create_library returns +1; the members take ownership.
       library = create_library("mesh", mesh_spirv);
       fragment_library = create_library("frag", frag_spirv);
 
@@ -466,12 +454,10 @@ namespace RayGene3D
         reflect.get_execution_mode_argument(spv::ExecutionModeLocalSize, 1),
         reflect.get_execution_mode_argument(spv::ExecutionModeLocalSize, 2) };
 
-      // newFunctionWithName returns +1; the members take ownership.
       mesh_function = [library newFunctionWithName:@"main0"];
       fragment_function = [fragment_library newFunctionWithName:@"main0"];
       BLAST_ASSERT(mesh_function != nil && fragment_function != nil);
 
-      // alloc/init returns +1; released manually once the pipeline is created.
       MTLMeshRenderPipelineDescriptor* desc = [[MTLMeshRenderPipelineDescriptor alloc] init];
       desc.meshFunction = mesh_function;
       desc.fragmentFunction = fragment_function;
@@ -503,7 +489,6 @@ namespace RayGene3D
       }
       desc.alphaToCoverageEnabled = om_state.atc_enabled ? YES : NO;
 
-      // newRenderPipelineStateWithMeshDescriptor returns +1; the member takes ownership.
       NSError* pipeline_error = nil;
       pipeline = [mtl_device newRenderPipelineStateWithMeshDescriptor:desc options:MTLPipelineOptionNone reflection:nil error:&pipeline_error];
       if (pipeline == nil)
@@ -511,14 +496,12 @@ namespace RayGene3D
         BLAST_ERROR("MTL mesh pipeline failed (%s): %s", name.c_str(), [[pipeline_error localizedDescription] UTF8String]);
       }
       BLAST_ASSERT(pipeline != nil);
-      [desc release];
 
       MTLDepthStencilDescriptor* ds_desc = [[MTLDepthStencilDescriptor alloc] init];
       ds_desc.depthCompareFunction = ds_state.depth_enabled ? get_compare_function(ds_state.depth_comparison) : MTLCompareFunctionAlways;
       ds_desc.depthWriteEnabled = ds_state.depth_enabled && ds_state.depth_write;
       depth_stencil_state = [mtl_device newDepthStencilStateWithDescriptor:ds_desc];
       BLAST_ASSERT(depth_stencil_state != nil);
-      [ds_desc release];
     }
   }
 
@@ -528,29 +511,6 @@ namespace RayGene3D
     {
       batch->Use();
     }
-  }
-
-  void MTLConfig::Discard()
-  {
-    batches.clear();
-
-    // Release order: pipeline and state objects first, then the functions and libraries they were built from.
-    [depth_stencil_state release];
-    depth_stencil_state = nil;
-    [pipeline release];
-    pipeline = nil;
-    [kernel_function release];
-    kernel_function = nil;
-    [mesh_function release];
-    mesh_function = nil;
-    [fragment_function release];
-    fragment_function = nil;
-    [vertex_function release];
-    vertex_function = nil;
-    [fragment_library release];
-    fragment_library = nil;
-    [library release];
-    library = nil;
   }
 
   MTLConfig::MTLConfig(const std::string& name,
@@ -564,7 +524,7 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, source, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    MTLConfig::Initialize();
+    CompileShaders();
   }
 
   MTLConfig::MTLConfig(const std::string& name,
@@ -579,11 +539,11 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    MTLConfig::Initialize();
+    CompileShaders();
   }
 
   MTLConfig::~MTLConfig()
   {
-    MTLConfig::Discard();
+    batches.clear();
   }
 }

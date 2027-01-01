@@ -40,7 +40,7 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void D11Batch::Initialize()
+  void D11Batch::PrepareBindings()
   {
     auto config = reinterpret_cast<D11Config*>(&this->GetConfig());
     auto pass = reinterpret_cast<D11Pass*>(&config->GetPass());
@@ -86,6 +86,7 @@ namespace RayGene3D
     };
 
     sampler_states.resize(samplers.size());
+    sampler_items.resize(samplers.size());
     for (uint32_t i = 0; i < sampler_states.size(); ++i)
     {
       D3D11_SAMPLER_DESC sampler_desc{};
@@ -103,7 +104,8 @@ namespace RayGene3D
       sampler_desc.MinLOD = samplers[i].min_lod;
       sampler_desc.MaxLOD = samplers[i].max_lod;
 
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateSamplerState(&sampler_desc, &sampler_states[i]));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateSamplerState(&sampler_desc, sampler_states[i].GetAddressOf()));
+      sampler_items[i] = sampler_states[i].Get();
     }
 
 
@@ -172,23 +174,23 @@ namespace RayGene3D
     {
       device->GetContext()->VSSetShaderResources(0, rr_items.size(), rr_items.data());
       device->GetContext()->VSSetConstantBuffers(0, ub_items.size(), ub_items.data());
-      device->GetContext()->VSSetSamplers(0, sampler_states.size(), sampler_states.data());
+      device->GetContext()->VSSetSamplers(0, sampler_items.size(), sampler_items.data());
 
       device->GetContext()->HSSetShaderResources(0, rr_items.size(), rr_items.data());
       device->GetContext()->HSSetConstantBuffers(0, ub_items.size(), ub_items.data());
-      device->GetContext()->HSSetSamplers(0, sampler_states.size(), sampler_states.data());
+      device->GetContext()->HSSetSamplers(0, sampler_items.size(), sampler_items.data());
 
       device->GetContext()->DSSetShaderResources(0, rr_items.size(), rr_items.data());
       device->GetContext()->DSSetConstantBuffers(0, ub_items.size(), ub_items.data());
-      device->GetContext()->DSSetSamplers(0, sampler_states.size(), sampler_states.data());
+      device->GetContext()->DSSetSamplers(0, sampler_items.size(), sampler_items.data());
 
       device->GetContext()->GSSetShaderResources(0, rr_items.size(), rr_items.data());
       device->GetContext()->GSSetConstantBuffers(0, ub_items.size(), ub_items.data());
-      device->GetContext()->GSSetSamplers(0, sampler_states.size(), sampler_states.data());
+      device->GetContext()->GSSetSamplers(0, sampler_items.size(), sampler_items.data());
 
       device->GetContext()->PSSetShaderResources(0, rr_items.size(), rr_items.data());
       device->GetContext()->PSSetConstantBuffers(0, ub_items.size(), ub_items.data());
-      device->GetContext()->PSSetSamplers(0, sampler_states.size(), sampler_states.data());
+      device->GetContext()->PSSetSamplers(0, sampler_items.size(), sampler_items.data());
 
       for (const auto& chunk : entities)
       {
@@ -288,7 +290,7 @@ namespace RayGene3D
       device->GetContext()->CSSetUnorderedAccessViews(0, wr_items.size(), wr_items.data(), wr_initials);
       device->GetContext()->CSSetShaderResources(0, rr_items.size(), rr_items.data());
       device->GetContext()->CSSetConstantBuffers(0, ub_items.size(), ub_items.data());
-      device->GetContext()->CSSetSamplers(0, sampler_states.size(), sampler_states.data());
+      device->GetContext()->CSSetSamplers(0, sampler_items.size(), sampler_items.data());
 
       for (const auto& chunk : entities)
       {
@@ -342,36 +344,21 @@ namespace RayGene3D
     }
   }
 
-  void D11Batch::Discard()
-  {
-    for (uint32_t i = 0; i < sampler_states.size(); ++i)
-    {
-      if (sampler_states[i])
-      {
-        sampler_states[i]->Release();
-        sampler_states[i] = nullptr;
-      }
-    }
-  }
-
   D11Batch::D11Batch(const std::string& name,
     Config& config,
     const std::pair<const Entity*, size_t>& entities,
     const std::pair<const Sampler*, size_t>& samplers,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wb_views
+    const std::pair<const ViewBinding*, size_t>& ub_views,
+    const std::pair<const ViewBinding*, size_t>& sb_views,
+    const std::pair<const ViewBinding*, size_t>& ri_views,
+    const std::pair<const ViewBinding*, size_t>& wi_views,
+    const std::pair<const ViewBinding*, size_t>& rb_views,
+    const std::pair<const ViewBinding*, size_t>& wb_views
   )
     : Batch(name, config, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views)
   {
-    D11Batch::Initialize();
+    PrepareBindings();
   }
 
-  D11Batch::~D11Batch()
-  {
-    D11Batch::Discard();
-  }
+  D11Batch::~D11Batch() = default;
 }

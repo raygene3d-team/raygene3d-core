@@ -55,36 +55,36 @@ namespace RayGene3D
     void* GetLayer() const { return layer; }
 
   public:
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::BufferDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new MTLResource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<MTLResource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex1DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new MTLResource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<MTLResource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex2DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new MTLResource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<MTLResource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex3DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new MTLResource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<MTLResource>(name, *this, desc, hint, interop));
     }
 
-    const std::shared_ptr<Pass>& CreatePass(const std::string& name,
+    Pass& CreatePass(const std::string& name,
       Pass::Type type,
       uint32_t size_x,
       uint32_t size_y,
@@ -92,18 +92,21 @@ namespace RayGene3D
       const std::pair<const Pass::RTAttachment*, size_t>& rt_attachments,
       const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments) override
     {
-      return passes.emplace_back(new MTLPass(name, *this, type,
+      return *passes.emplace_back(std::make_unique<MTLPass>(name, *this, type,
         size_x, size_y, layers, rt_attachments, ds_attachments));
     }
 
   public:
-    void Initialize() override;
     bool PrepareFrame(uint32_t width, uint32_t height) override;
     void Use() override;
-    void Discard() override;
+
+  private:
+    friend std::unique_ptr<Device> CreateMTLDevice(const std::string& name, const DeviceDesc& desc);
+    MTLDevice(const std::string& name, const DeviceDesc& desc);
+    void Open();
+    void RenderFrame();
 
   public:
-    MTLDevice(const std::string& name);
     virtual ~MTLDevice();
     MTLDevice(const MTLDevice&) = delete;
     MTLDevice& operator=(const MTLDevice&) = delete;

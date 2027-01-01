@@ -114,7 +114,7 @@ namespace RayGene3D
     }
   };
 
-  void VLKPass::Initialize()
+  void VLKPass::CreateAttachments()
   {
     auto device = reinterpret_cast<VLKDevice*>(&this->GetDevice());
 
@@ -231,20 +231,20 @@ namespace RayGene3D
         create_info.pSubpasses = &subpass;
         create_info.dependencyCount = 1;
         create_info.pDependencies = &dependency;
-        BLAST_ASSERT(VK_SUCCESS == vkCreateRenderPass(device->GetDevice(), &create_info, nullptr, &renderpass));
+        BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, renderpass));
       }
 
 
       {
         VkFramebufferCreateInfo create_info = {};
         create_info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-        create_info.renderPass = renderpass;
+        create_info.renderPass = renderpass.get();
         create_info.attachmentCount = uint32_t(attachment_views.size());
         create_info.pAttachments = attachment_views.data();
         create_info.width = size_x;
         create_info.height = size_y;
         create_info.layers = layers;
-        BLAST_ASSERT(VK_SUCCESS == vkCreateFramebuffer(device->GetDevice(), &create_info, nullptr, &framebuffer));
+        BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, framebuffer));
       }
     }
   }
@@ -261,8 +261,8 @@ namespace RayGene3D
     {
       auto pass_info = VkRenderPassBeginInfo{};
       pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-      pass_info.renderPass = renderpass;
-      pass_info.framebuffer = framebuffer;
+      pass_info.renderPass = renderpass.get();
+      pass_info.framebuffer = framebuffer.get();
       pass_info.renderArea.offset = { 0, 0 };
       pass_info.renderArea.extent = { size_x, size_y };
       pass_info.clearValueCount = uint32_t(attachment_values.size());
@@ -308,29 +308,6 @@ namespace RayGene3D
       0, nullptr);
   }
 
-  void VLKPass::Discard()
-  {
-    if (discarded) return;
-    discarded = true;
-    for (const auto& config : configs) config->Discard();
-    configs.clear();
-
-    auto device = reinterpret_cast<VLKDevice*>(&this->GetDevice());
-
-    if (framebuffer)
-    {
-      vkDestroyFramebuffer(device->GetDevice(), framebuffer, nullptr);
-      framebuffer = nullptr;
-    }
-
-    if (renderpass)
-    {
-      vkDestroyRenderPass(device->GetDevice(), renderpass, nullptr);
-      renderpass = nullptr;
-    }
-
-  }
-
   VLKPass::VLKPass(const std::string& name,
     Device& device,
     Pass::Type type,
@@ -341,11 +318,11 @@ namespace RayGene3D
     const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments)
     : Pass(name, device, type, size_x, size_y, layers, rt_attachments, ds_attachments)
   {
-    InitializeVulkanObject(*this);
+    CreateAttachments();
   }
 
   VLKPass::~VLKPass()
   {
-    VLKPass::Discard();
+    configs.clear();
   }
 }

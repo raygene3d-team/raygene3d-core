@@ -28,11 +28,14 @@ THE SOFTWARE.
 
 
 #pragma once
+#include "d12_descriptor.h"
 #include "../batch.h"
 //#include "d11_mesh.h"
 
 #include <dxgi.h>
 #include <d3d12.h>
+
+#include <wrl/client.h>
 
 namespace RayGene3D
 {
@@ -96,23 +99,23 @@ namespace RayGene3D
     };
 
   protected:
-    ID3D12RootSignature* root_signature{ nullptr };
-    ID3D12PipelineState* pipeline_state{ nullptr };
-    ID3D12CommandSignature* command_signature{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_state;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> command_signature;
 
   protected:
-    ID3D12StateObject* state_object{ nullptr };
-    ID3D12Resource* table_buffer{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D12StateObject> state_object;
+    Microsoft::WRL::ComPtr<ID3D12Resource> table_buffer;
     D3D12_GPU_VIRTUAL_ADDRESS_RANGE rgen_region;
     D3D12_GPU_VIRTUAL_ADDRESS_RANGE_AND_STRIDE miss_region;
     D3D12_GPU_VIRTUAL_ADDRESS_RANGE_AND_STRIDE xhit_region;    
     //D3D12_GPU_VIRTUAL_ADDRESS_RANGE_AND_STRIDE call_region;
 
   protected:
-    ID3D12Resource* tlas_item{ nullptr };
-    uint32_t tlas_slot{ uint32_t(-1) };
-    std::vector<ID3D12Resource*> blas_items;
-    ID3D12Resource* instances_item{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D12Resource> tlas_item;
+    D12DescriptorSlot tlas_slot;
+    std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> blas_items;
+    Microsoft::WRL::ComPtr<ID3D12Resource> instances_item;
 
   protected:
     static constexpr const wchar_t* rgen_name{ L"rgen" };
@@ -136,14 +139,15 @@ namespace RayGene3D
     std::vector<D3D12_GPU_DESCRIPTOR_HANDLE> rr_items;
     std::vector<D3D12_GPU_DESCRIPTOR_HANDLE> wr_items;
 
+  private:
+    void PrepareBindings();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   //public:
-  //  ID3D12StateObject* GetStateObject() const { return state_object; }
-  //  ID3D12Resource* GetTableBuffer() const { return table_buffer; }
+  //  ID3D12StateObject* GetStateObject() const { return state_object.Get(); }
+  //  ID3D12Resource* GetTableBuffer() const { return table_buffer.Get(); }
 
   //public:
   //  const D3D12_GPU_VIRTUAL_ADDRESS_RANGE& GetRgenRegion() const { return rgen_region; }
@@ -156,12 +160,12 @@ namespace RayGene3D
       Config& config,
       const std::pair<const Entity*, size_t>& entities,
       const std::pair<const Sampler*, size_t>& samplers = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views = {}
+      const std::pair<const ViewBinding*, size_t>& ub_views = {},
+      const std::pair<const ViewBinding*, size_t>& sb_views = {},
+      const std::pair<const ViewBinding*, size_t>& ri_views = {},
+      const std::pair<const ViewBinding*, size_t>& wi_views = {},
+      const std::pair<const ViewBinding*, size_t>& rb_views = {},
+      const std::pair<const ViewBinding*, size_t>& wb_views = {}
     );
     virtual ~D12Batch();
   };

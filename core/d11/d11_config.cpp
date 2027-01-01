@@ -35,6 +35,10 @@ THE SOFTWARE.
 #pragma comment (lib, "d3d11.lib")
 
 #include <d3dcompiler.h>
+#include <unordered_map>
+#include <iterator>
+#include <climits>
+#include <wrl/client.h>
 #pragma comment (lib, "d3dcompiler.lib")
 
 namespace RayGene3D
@@ -43,37 +47,40 @@ namespace RayGene3D
   {
   private:
     std::string initial_path;
-    std::map<LPCVOID, std::string> data_to_path;
+    struct Include
+    {
+      std::filesystem::path directory;
+      std::string content;
+    };
+    std::unordered_map<LPCVOID, std::unique_ptr<Include>> includes;
 
   public:
-    HRESULT Open(D3D_INCLUDE_TYPE IncludeType, LPCSTR pFileName, LPCVOID pParentData, LPCVOID* ppData, UINT* pBytes) override
+    HRESULT Open(D3D_INCLUDE_TYPE, LPCSTR filename, LPCVOID parent, LPCVOID* data, UINT* bytes) override try
     {
-      const std::filesystem::path path = data_to_path.count(pParentData) ? data_to_path[pParentData] : initial_path;
-      const std::filesystem::path file = (path / pFileName).lexically_normal();
+      const auto previous = includes.find(parent);
+      const auto directory = previous == includes.end()
+        ? std::filesystem::path(initial_path) : previous->second->directory;
+      const auto file = (directory / filename).lexically_normal();
+      std::ifstream input(file, std::ios::binary);
+      if (!input) return E_FAIL;
 
-      std::fstream fs;
-      fs.open(file, std::fstream::in);
-      std::stringstream ss;
-      ss << fs.rdbuf();
-      fs.close();
-
-      const auto size = ss.str().size();
-      const auto data = new char[size];
-      BLAST_ASSERT(data);
-
-      data_to_path[data] = file.parent_path().string();
-      memcpy(data, ss.str().data(), size);
-
-      *ppData = data;
-      *pBytes = size;     
-
+      auto include = std::make_unique<Include>();
+      include->directory = file.parent_path();
+      include->content.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+      if (input.bad() || include->content.size() > UINT_MAX) return E_FAIL;
+      const auto size = static_cast<UINT>(include->content.size());
+      const auto key = include->content.data();
+      if (!includes.emplace(key, std::move(include)).second) return E_FAIL;
+      *data = key;
+      *bytes = size;
       return S_OK;
     }
+    catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+    catch (...) { return E_FAIL; }
 
-    HRESULT Close(LPCVOID pData) override
+    HRESULT Close(LPCVOID data) override
     {
-      if (pData) delete[] pData;
-
+      includes.erase(data);
       return S_OK;
     }
 
@@ -88,8 +95,7 @@ namespace RayGene3D
   {
     D11Includer includer(path);
 
-    wchar_t* w_filepath = new wchar_t[256];
-    mbstowcs(w_filepath, (path + file).c_str(), 256);
+    const std::filesystem::path filepath(path + file);
 
     const uint32_t flags{ D3DCOMPILE_PREFER_FLOW_CONTROL | D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_IEEE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3 };
 
@@ -103,32 +109,30 @@ namespace RayGene3D
       if (count == limit) break;
     }
 
-    ID3DBlob* errors = nullptr;
-    ID3DBlob* shader = nullptr;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+    Microsoft::WRL::ComPtr<ID3DBlob> shader;
 
     if (source.empty())
     {
-      HRESULT hr = D3DCompileFromFile(w_filepath, macros, &includer, entry, target, flags, 0, &shader, &errors);
+      HRESULT hr = D3DCompileFromFile(filepath.c_str(), macros, &includer, entry, target, flags, 0, shader.GetAddressOf(), errors.GetAddressOf());
     }
     else
     {
-      HRESULT hr = D3DCompile(source.c_str(), source.size(), name, macros, &includer, entry, target, flags, 0, &shader, &errors);
+      HRESULT hr = D3DCompile(source.c_str(), source.size(), name, macros, &includer, entry, target, flags, 0, shader.GetAddressOf(), errors.GetAddressOf());
     }
 
     if (errors)
     {
       BLAST_LOG("shader compilation output: \n%s", reinterpret_cast<char*>(errors->GetBufferPointer()));
-      errors->Release();
     }
 
     if (shader)
     {
       bytecode.assign(reinterpret_cast<char*>(shader->GetBufferPointer()), reinterpret_cast<char*>(shader->GetBufferPointer()) + shader->GetBufferSize());
-      shader->Release();
     }
   }
 
-  void D11Config::Initialize()
+  void D11Config::CompileShaders()
   {
     auto pass = reinterpret_cast<D11Pass*>(&this->GetPass());
     auto device = reinterpret_cast<D11Device*>(&pass->GetDevice());
@@ -257,7 +261,7 @@ namespace RayGene3D
         }
 
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateInputLayout(element_descs.data(), uint32_t(element_descs.size()),
-          vert_bytecode.data(), vert_bytecode.size(), &input_layout));
+          vert_bytecode.data(), vert_bytecode.size(), input_layout.GetAddressOf()));
       }
 
       const auto get_fill = [](Fill fill)
@@ -294,7 +298,7 @@ namespace RayGene3D
       raster_desc.ScissorEnable = this->rc_state.scissor_enabled;
       raster_desc.MultisampleEnable = this->rc_state.multisample_enabled;
       raster_desc.AntialiasedLineEnable = false;
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateRasterizerState(&raster_desc, &raster_state));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateRasterizerState(&raster_desc, raster_state.GetAddressOf()));
 
 
 
@@ -345,7 +349,7 @@ namespace RayGene3D
       depth_desc.BackFace.StencilDepthFailOp = get_action(ds_state.stencil_bface_mode.depth_fail);
       depth_desc.BackFace.StencilFailOp = get_action(ds_state.stencil_bface_mode.stencil_fail);
       depth_desc.BackFace.StencilPassOp = get_action(ds_state.stencil_bface_mode.stencil_pass);
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateDepthStencilState(&depth_desc, &depth_state));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateDepthStencilState(&depth_desc, depth_state.GetAddressOf()));
 
 
 
@@ -399,7 +403,7 @@ namespace RayGene3D
         blend_desc.RenderTarget[i].BlendOpAlpha = get_operation(om_state.target_blends[i].blend_alpha);
         blend_desc.RenderTarget[i].RenderTargetWriteMask = om_state.target_blends[i].write_mask;
       }
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateBlendState(&blend_desc, &blend_state));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateBlendState(&blend_desc, blend_state.GetAddressOf()));
     }
 
     const auto get_topology = [](Topology topology)
@@ -434,32 +438,32 @@ namespace RayGene3D
 
     if (!vert_bytecode.empty())
     {
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateVertexShader(vert_bytecode.data(), vert_bytecode.size(), nullptr, &vert_shader));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateVertexShader(vert_bytecode.data(), vert_bytecode.size(), nullptr, vert_shader.GetAddressOf()));
     }
 
     if (!tesc_bytecode.empty())
     {
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateHullShader(tesc_bytecode.data(), tesc_bytecode.size(), nullptr, &tesc_shader));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateHullShader(tesc_bytecode.data(), tesc_bytecode.size(), nullptr, tesc_shader.GetAddressOf()));
     }
 
     if (!tese_bytecode.empty())
     {
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateDomainShader(tese_bytecode.data(), tese_bytecode.size(), nullptr, &tese_shader));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateDomainShader(tese_bytecode.data(), tese_bytecode.size(), nullptr, tese_shader.GetAddressOf()));
     }
 
     if (!geom_bytecode.empty())
     {
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateGeometryShader(geom_bytecode.data(), geom_bytecode.size(), nullptr, &geom_shader));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateGeometryShader(geom_bytecode.data(), geom_bytecode.size(), nullptr, geom_shader.GetAddressOf()));
     }
 
     if (!frag_bytecode.empty())
     {
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreatePixelShader(frag_bytecode.data(), frag_bytecode.size(), nullptr, &frag_shader));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreatePixelShader(frag_bytecode.data(), frag_bytecode.size(), nullptr, frag_shader.GetAddressOf()));
     }
 
     if (!comp_bytecode.empty())
     {
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateComputeShader(comp_bytecode.data(), comp_bytecode.size(), nullptr, &comp_shader));
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateComputeShader(comp_bytecode.data(), comp_bytecode.size(), nullptr, comp_shader.GetAddressOf()));
     }
   }
 
@@ -472,98 +476,35 @@ namespace RayGene3D
     if (pass->GetType() == Pass::TYPE_GRAPHIC)
     {
 
-      device->GetContext()->VSSetShader(vert_shader, nullptr, 0);
-      device->GetContext()->HSSetShader(tesc_shader, nullptr, 0);
-      device->GetContext()->DSSetShader(tese_shader, nullptr, 0);
-      device->GetContext()->GSSetShader(geom_shader, nullptr, 0);
-      device->GetContext()->PSSetShader(frag_shader, nullptr, 0);
+      device->GetContext()->VSSetShader(vert_shader.Get(), nullptr, 0);
+      device->GetContext()->HSSetShader(tesc_shader.Get(), nullptr, 0);
+      device->GetContext()->DSSetShader(tese_shader.Get(), nullptr, 0);
+      device->GetContext()->GSSetShader(geom_shader.Get(), nullptr, 0);
+      device->GetContext()->PSSetShader(frag_shader.Get(), nullptr, 0);
 
       device->GetContext()->IASetPrimitiveTopology(primitive_topology);
-      device->GetContext()->IASetInputLayout(input_layout);
+      device->GetContext()->IASetInputLayout(input_layout.Get());
 
-      device->GetContext()->RSSetState(raster_state);
+      device->GetContext()->RSSetState(raster_state.Get());
 
       uint32_t stencil_reference = 0xFFFFFFFF;
-      device->GetContext()->OMSetDepthStencilState(depth_state, stencil_reference);
+      device->GetContext()->OMSetDepthStencilState(depth_state.Get(), stencil_reference);
 
       float blend_factors[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
       uint32_t sample_mask = 0xFFFFFFFF;
-      device->GetContext()->OMSetBlendState(blend_state, blend_factors, sample_mask);
+      device->GetContext()->OMSetBlendState(blend_state.Get(), blend_factors, sample_mask);
 
       device->GetContext()->RSSetViewports(vp_items.size(), vp_items.data());
     }
 
     if (pass->GetType() == Pass::TYPE_COMPUTE)
     {
-      device->GetContext()->CSSetShader(comp_shader, nullptr, 0);
+      device->GetContext()->CSSetShader(comp_shader.Get(), nullptr, 0);
     }
 
     for (const auto& batch : batches)
     {
       batch->Use();
-    }
-  }
-
-  void D11Config::Discard()
-  {
-    if (raster_state)
-    {
-      raster_state->Release();
-      raster_state = nullptr;
-    }
-
-    if (depth_state)
-    {
-      depth_state->Release();
-      depth_state = nullptr;
-    }
-
-    if (blend_state)
-    {
-      blend_state->Release();
-      blend_state = nullptr;
-    }
-
-    if (input_layout)
-    {
-      input_layout->Release();
-      input_layout = nullptr;
-    }
-
-    if (comp_shader)
-    {
-      comp_shader->Release();
-      comp_shader = nullptr;
-    }
-
-    if (frag_shader)
-    {
-      frag_shader->Release();
-      frag_shader = nullptr;
-    }
-
-    if (geom_shader)
-    {
-      geom_shader->Release();
-      geom_shader = nullptr;
-    }
-
-    if (tese_shader)
-    {
-      tese_shader->Release();
-      tese_shader = nullptr;
-    }
-
-    if (tesc_shader)
-    {
-      tesc_shader->Release();
-      tesc_shader = nullptr;
-    }
-
-    if (vert_shader)
-    {
-      vert_shader->Release();
-      vert_shader = nullptr;
     }
   }
 
@@ -578,7 +519,7 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, source, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    D11Config::Initialize();
+    CompileShaders();
   }
 
   D11Config::D11Config(const std::string& name,
@@ -593,11 +534,11 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    D11Config::Initialize();
+    CompileShaders();
   }
 
   D11Config::~D11Config()
   {
-    D11Config::Discard();
+    batches.clear();
   }
 }

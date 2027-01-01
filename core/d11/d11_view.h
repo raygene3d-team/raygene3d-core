@@ -33,12 +33,14 @@ THE SOFTWARE.
 #include <dxgi.h>
 #include <d3d11_1.h>
 
+#include <wrl/client.h>
+
 namespace RayGene3D
 {
   class D11View : public View
   {
   protected:
-    ID3D11View* view{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D11View> view;
 
     union Info
     {
@@ -50,16 +52,17 @@ namespace RayGene3D
 
   public:
     void SetView(ID3D11View* view) { this->view = view; }
-    ID3D11View* GetView() { return view; }
-    ID3D11ShaderResourceView* GetSRView() const { return reinterpret_cast<ID3D11ShaderResourceView*>(view); }
-    ID3D11RenderTargetView* GetRTView() const { return reinterpret_cast<ID3D11RenderTargetView*>(view); }
-    ID3D11DepthStencilView* GetDSView() const { return reinterpret_cast<ID3D11DepthStencilView*>(view); }
-    ID3D11UnorderedAccessView* GetUAView() const { return reinterpret_cast<ID3D11UnorderedAccessView*>(view); }
+    ID3D11View* GetView() { return view.Get(); }
+    ID3D11ShaderResourceView* GetSRView() const { return reinterpret_cast<ID3D11ShaderResourceView*>(view.Get()); }
+    ID3D11RenderTargetView* GetRTView() const { return reinterpret_cast<ID3D11RenderTargetView*>(view.Get()); }
+    ID3D11DepthStencilView* GetDSView() const { return reinterpret_cast<ID3D11DepthStencilView*>(view.Get()); }
+    ID3D11UnorderedAccessView* GetUAView() const { return reinterpret_cast<ID3D11UnorderedAccessView*>(view.Get()); }
+
+  private:
+    void CreateNativeView();
 
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     D11View(const std::string& name,

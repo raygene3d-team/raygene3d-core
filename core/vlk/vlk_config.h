@@ -31,40 +31,31 @@ THE SOFTWARE.
 #include "../config.h"
 #include "vlk_batch.h"
 
-#ifdef __linux__
-#define VK_USE_PLATFORM_XLIB_KHR
-#elif _WIN32
-#define VK_USE_PLATFORM_WIN32_KHR
-#elif __APPLE__
-#define VK_USE_PLATFORM_METAL_EXT
-#endif
-#define VK_ENABLE_BETA_EXTENSIONS
-#include <vulkan/vulkan.h>
+#include "vlk_common.h"
 
 namespace RayGene3D
 {
   class VLKConfig : public Config
   {
-    bool discarded{ false };
   protected:
-    VkShaderModule vert_module{ nullptr };
-    VkShaderModule tesc_module{ nullptr };
-    VkShaderModule tese_module{ nullptr };
-    VkShaderModule geom_module{ nullptr };
-    VkShaderModule frag_module{ nullptr };
-    VkShaderModule comp_module{ nullptr };
+    VLKShaderModuleHandle vert_module;
+    VLKShaderModuleHandle tesc_module;
+    VLKShaderModuleHandle tese_module;
+    VLKShaderModuleHandle geom_module;
+    VLKShaderModuleHandle frag_module;
+    VLKShaderModuleHandle comp_module;
 
   protected:
-    VkShaderModule task_module{ nullptr };
-    VkShaderModule mesh_module{ nullptr };
+    VLKShaderModuleHandle task_module;
+    VLKShaderModuleHandle mesh_module;
 
   protected:
-    VkShaderModule rgen_module{ nullptr };
-    VkShaderModule isec_module{ nullptr };
-    VkShaderModule chit_module{ nullptr };
-    VkShaderModule ahit_module{ nullptr };
-    VkShaderModule miss_module{ nullptr };
-    VkShaderModule call_module{ nullptr };
+    VLKShaderModuleHandle rgen_module;
+    VLKShaderModuleHandle isec_module;
+    VLKShaderModuleHandle chit_module;
+    VLKShaderModuleHandle ahit_module;
+    VLKShaderModuleHandle miss_module;
+    VLKShaderModuleHandle call_module;
 
   protected:
     std::vector<VkPipelineShaderStageCreateInfo> stages;
@@ -74,15 +65,15 @@ namespace RayGene3D
     bool use_mesh_pipeline{ false };
 
   //public:
-  //  std::shared_ptr<Pipeline> CreatePipeline(const std::string& name) override { return pipelines.emplace_back(new VLKPipeline(name, *this)); }
+  //  std::shared_ptr<Pipeline> CreatePipeline(const std::string& name) override { return pipelines.emplace_back(std::make_shared<VLKPipeline>(name, *this)); }
 
   public:
-    VkShaderModule GetVSModule() const { return vert_module; }
-    VkShaderModule GetHSModule() const { return tesc_module; }
-    VkShaderModule GetDSModule() const { return tese_module; }
-    VkShaderModule GetGSModule() const { return geom_module; }
-    VkShaderModule GetPSModule() const { return frag_module; }
-    VkShaderModule GetCSModule() const { return comp_module; }
+    VkShaderModule GetVSModule() const { return vert_module.get(); }
+    VkShaderModule GetHSModule() const { return tesc_module.get(); }
+    VkShaderModule GetDSModule() const { return tese_module.get(); }
+    VkShaderModule GetGSModule() const { return geom_module.get(); }
+    VkShaderModule GetPSModule() const { return frag_module.get(); }
+    VkShaderModule GetCSModule() const { return comp_module.get(); }
 
   protected:
     std::vector<VkVertexInputBindingDescription> input_bindings;
@@ -99,9 +90,6 @@ namespace RayGene3D
     std::vector<VkPipelineColorBlendAttachmentState> colorblend_attachments;
     VkPipelineColorBlendStateCreateInfo colorblend_state{};
     VkPipelineViewportStateCreateInfo viewport_state{};
-
-  protected:
-    VkPipelineLayout pipeline_layout{ nullptr };
 
   public:
     const VkPipelineVertexInputStateCreateInfo& GetInputState() const { return input_state; }
@@ -123,24 +111,25 @@ namespace RayGene3D
     bool UseMeshPipeline() const { return use_mesh_pipeline; }
 
   public:
-    const std::shared_ptr<Batch>& CreateBatch(const std::string& name,
+    Batch& CreateBatch(const std::string& name,
       const std::pair<const Batch::Entity*, size_t>& entities,
       const std::pair<const Batch::Sampler*, size_t>& samplers,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views
+      const std::pair<const ViewBinding*, size_t>& ub_views,
+      const std::pair<const ViewBinding*, size_t>& sb_views,
+      const std::pair<const ViewBinding*, size_t>& ri_views,
+      const std::pair<const ViewBinding*, size_t>& wi_views,
+      const std::pair<const ViewBinding*, size_t>& rb_views,
+      const std::pair<const ViewBinding*, size_t>& wb_views
     ) override
     {
-      return batches.emplace_back(new VLKBatch(name, *this, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views));
+      return *batches.emplace_back(std::make_unique<VLKBatch>(name, *this, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views));
     }
 
+  private:
+    void CompileShaders();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     VLKConfig(const std::string& name,

@@ -34,7 +34,7 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void VLKView::Initialize()
+  void VLKView::CreateNativeView()
   {
     auto* resource = reinterpret_cast<VLKResource*>(&this->GetResource());
     auto* device = reinterpret_cast<VLKDevice*>(&resource->GetDevice());
@@ -194,7 +194,7 @@ namespace RayGene3D
       //  //create_info.subresourceRange.layerCount = 1;
       //}
 
-      BLAST_ASSERT(VK_SUCCESS == vkCreateImageView(device->GetDevice(), &create_info, nullptr, &view));
+      BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device->GetDevice(), create_info, view));
     }
 
     //auto buffer = resource->GetBuffer();
@@ -217,16 +217,6 @@ namespace RayGene3D
   {
   }
 
-  void VLKView::Discard()
-  {
-    if (!view) return;
-    auto* resource = reinterpret_cast<VLKResource*>(&this->GetResource());
-    auto* device = reinterpret_cast<VLKDevice*>(&resource->GetDevice());
-
-    vkDestroyImageView(device->GetDevice(), view, nullptr);
-    view = nullptr;
-  }
-
   VLKView::VLKView(const std::string& name,
     Resource& resource,
     Usage usage,
@@ -235,11 +225,8 @@ namespace RayGene3D
     View::Bind bind)
     : View(name, resource, usage, levels_or_length, layers_or_stride, bind)
   {
-    VLKView::Initialize();
+    CreateNativeView();
   }
 
-  VLKView::~VLKView()
-  {
-    VLKView::Discard();
-  }
+  VLKView::~VLKView() = default;
 }

@@ -35,7 +35,7 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void MTLView::Initialize()
+  void MTLView::CreateNativeView()
   {
     auto* resource = reinterpret_cast<MTLResource*>(&this->GetResource());
     id native = resource->GetNative();
@@ -91,9 +91,7 @@ namespace RayGene3D
                                                                  levels:levels
                                                                  slices:slices];
       BLAST_ASSERT(texture_view != nil);
-      // newTextureViewWithPixelFormat returns +1; the member takes ownership.
-      owned_view = texture_view;
-      view = owned_view;
+      view = texture_view;
     }
 
     BLAST_DEBUG("Creating image view: [%s]", name.c_str());
@@ -101,14 +99,6 @@ namespace RayGene3D
 
   void MTLView::Use()
   {
-  }
-
-  void MTLView::Discard()
-  {
-    // Only texture views created in Initialize() are owned here; the base resource is released by MTLResource.
-    [owned_view release];
-    owned_view = nil;
-    view = nil;
   }
 
   MTLView::MTLView(const std::string& name,
@@ -119,11 +109,8 @@ namespace RayGene3D
     View::Bind bind)
     : View(name, resource, usage, levels_or_length, layers_or_stride, bind)
   {
-    MTLView::Initialize();
+    CreateNativeView();
   }
 
-  MTLView::~MTLView()
-  {
-    MTLView::Discard();
-  }
+  MTLView::~MTLView() = default;
 }

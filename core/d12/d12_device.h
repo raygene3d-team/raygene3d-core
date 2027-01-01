@@ -36,6 +36,8 @@ THE SOFTWARE.
 #include <d3d12.h>
 #include "dxgidebug.h"
 
+#include <wrl/client.h>
+
 namespace RayGene3D
 {
   class D12Device : public Device
@@ -63,42 +65,44 @@ namespace RayGene3D
 
 
   protected:
-    ID3D12Debug* d3d12_debug{ nullptr };
-    ID3D12Device9* device{ nullptr };
-    ID3D12CommandQueue* command_queue{ nullptr };
-    ID3D12CommandAllocator* command_allocator{ nullptr };
-    ID3D12GraphicsCommandList7* command_list{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D12Debug> d3d12_debug;
+    Microsoft::WRL::ComPtr<ID3D12Device9> device;
+    Microsoft::WRL::ComPtr<ID3D12CommandQueue> command_queue;
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> command_allocator;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7> command_list;
 
-    IDXGIFactory* factory{ nullptr };
-    IDXGIAdapter* adapter{ nullptr };
-    IDXGIDebug* dxgi_debug{ nullptr };
+    Microsoft::WRL::ComPtr<IDXGIFactory> factory;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
     bool allow_tearing{ false };
-    IDXGISwapChain3* swapchain{ nullptr };
-    std::vector<ID3D12Resource*> back_buffers;  
+    Microsoft::WRL::ComPtr<IDXGISwapChain3> swapchain;
+    std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> back_buffers;
 
-    ID3D12Resource* screen_buffer{ nullptr };
-    ID3D12Resource* staging_buffer{ nullptr };
-    ID3D12Resource* scratch_buffer{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D12Resource> staging_buffer;
+    Microsoft::WRL::ComPtr<ID3D12Resource> scratch_buffer;
 
 
 
   protected:
-    ID3D12DescriptorHeap* sampler_heap{ nullptr };
-    std::array<bool, sampler_limit> sampler_slots{};
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sampler_heap;
+    std::shared_ptr<std::vector<bool>> sampler_slots = std::make_shared<std::vector<bool>>(sampler_limit);
 
-    ID3D12DescriptorHeap* general_heap{ nullptr };
-    std::array<bool, general_limit> general_slots{};
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> general_heap;
+    std::shared_ptr<std::vector<bool>> general_slots = std::make_shared<std::vector<bool>>(general_limit);
 
-    ID3D12DescriptorHeap* rt_heap{ nullptr };
-    std::array<bool, rt_limit> rt_slots{};
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rt_heap;
+    std::shared_ptr<std::vector<bool>> rt_slots = std::make_shared<std::vector<bool>>(rt_limit);
 
-    ID3D12DescriptorHeap* ds_heap{ nullptr };
-    std::array<bool, ds_limit> ds_slots{};
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> ds_heap;
+    std::shared_ptr<std::vector<bool>> ds_slots = std::make_shared<std::vector<bool>>(ds_limit);
 
   protected:
     size_t fence_value{ 0 };
-    ID3D12Fence* fence{ nullptr };
-    HANDLE fence_event{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+    struct CloseEvent
+    {
+      void operator()(HANDLE event) const noexcept { CloseHandle(event); }
+    };
+    std::unique_ptr<void, CloseEvent> fence_event;
 
   //protected:
   //  ID3D12Device5* ray_tracing_device{ nullptr };
@@ -119,43 +123,36 @@ namespace RayGene3D
     bool mesh_shader_supported{ false };
 
   public:
-    void Update(std::pair<void*, size_t> src, std::pair<std::shared_ptr<Resource>, uint32_t> dst);
-    void Update(std::pair<std::shared_ptr<Resource>, uint32_t> src, std::pair<void*, size_t> dst);
-    void Copy(std::shared_ptr<Resource>& src, std::shared_ptr<Resource>& dst);
-    void Copy(std::pair<std::shared_ptr<Resource>, uint32_t> src, uint32_t offset_x, uint32_t offset_y, uint32_t offset_z,
-      std::pair<std::shared_ptr<Resource>, uint32_t> dst, uint32_t size_x, uint32_t size_y, uint32_t size_z);
-
-  public:
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::BufferDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D12Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D12Resource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex1DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D12Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D12Resource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex2DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D12Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D12Resource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex3DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D12Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D12Resource>(name, *this, desc, hint, interop));
     }
 
-    const std::shared_ptr<Pass>& CreatePass(const std::string& name,
+    Pass& CreatePass(const std::string& name,
       Pass::Type type,
       uint32_t size_x,
       uint32_t size_y,
@@ -163,23 +160,23 @@ namespace RayGene3D
       const std::pair<const Pass::RTAttachment*, size_t>& rt_attachments,
       const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments) override
     {
-      return passes.emplace_back(new D12Pass(name, *this, type, 
+      return *passes.emplace_back(std::make_unique<D12Pass>(name, *this, type,
         size_x, size_y, layers, rt_attachments, ds_attachments));
     }
 
   public:
-    ID3D12Device9* GetDevice() const { return device; }
-    ID3D12CommandQueue* GetCommandQueue() const { return command_queue; }
-    ID3D12CommandAllocator* GetCommandAllocator() const { return command_allocator; }
-    ID3D12GraphicsCommandList7* GetCommandList() const { return command_list; }
+    ID3D12Device9* GetDevice() const { return device.Get(); }
+    ID3D12CommandQueue* GetCommandQueue() const { return command_queue.Get(); }
+    ID3D12CommandAllocator* GetCommandAllocator() const { return command_allocator.Get(); }
+    ID3D12GraphicsCommandList7* GetCommandList() const { return command_list.Get(); }
 
   public:
     size_t GetStagingSize() const { return staging_size; }
-    ID3D12Resource* GetStagingBuffer() const { return staging_buffer; }
+    ID3D12Resource* GetStagingBuffer() const { return staging_buffer.Get(); }
 
   public:
     size_t GetScratchSize() const { return scratch_size; }
-    ID3D12Resource* GetScratchBuffer() const { return scratch_buffer; }
+    ID3D12Resource* GetScratchBuffer() const { return scratch_buffer.Get(); }
 
   public:
     bool GetRayTracingSupported() const override { return ray_tracing_supported; }
@@ -194,10 +191,10 @@ namespace RayGene3D
   //  ID3D12GraphicsCommandList6* GetMeshShaderCommandList() const { return mesh_shader_command_list; }
 
   public:
-    ID3D12DescriptorHeap* GetSamplerHeap() const { return sampler_heap; }
-    ID3D12DescriptorHeap* GetGeneralHeap() const { return general_heap; }
-    ID3D12DescriptorHeap* GetRTHeap() const { return rt_heap; }
-    ID3D12DescriptorHeap* GetDSHeap() const { return ds_heap; }
+    ID3D12DescriptorHeap* GetSamplerHeap() const { return sampler_heap.Get(); }
+    ID3D12DescriptorHeap* GetGeneralHeap() const { return general_heap.Get(); }
+    ID3D12DescriptorHeap* GetRTHeap() const { return rt_heap.Get(); }
+    ID3D12DescriptorHeap* GetDSHeap() const { return ds_heap.Get(); }
 
     Handle GetSamplerHandle(uint32_t slot, bool gpu = false) const { return { slot * sampler_size + 
       (gpu ? sampler_heap->GetGPUDescriptorHandleForHeapStart().ptr : sampler_heap->GetCPUDescriptorHandleForHeapStart().ptr) };
@@ -212,45 +209,23 @@ namespace RayGene3D
       (gpu ? ds_heap->GetGPUDescriptorHandleForHeapStart().ptr : ds_heap->GetCPUDescriptorHandleForHeapStart().ptr) };
     }
 
-    uint32_t ObtainSamplerSlot() {
-      const auto slot = std::distance(sampler_slots.cbegin(), std::find(sampler_slots.cbegin(), sampler_slots.cend(), false));
-      if (slot == sampler_limit) return -1; sampler_slots[slot] = true; return slot;
-    }
-    uint32_t ObtainGeneralSlot() {
-      const auto slot = std::distance(general_slots.cbegin(), std::find(general_slots.cbegin(), general_slots.cend(), false));
-      if (slot == general_limit) return -1; general_slots[slot] = true; return slot;
-    }
-    uint32_t ObtainRTSlot() {
-      const auto slot = std::distance(rt_slots.cbegin(), std::find(rt_slots.cbegin(), rt_slots.cend(), false));
-      if (slot == rt_limit) return -1; rt_slots[slot] = true; return slot;
-    }
-    uint32_t ObtainDSSlot() {
-      const auto slot = std::distance(ds_slots.cbegin(), std::find(ds_slots.cbegin(), ds_slots.cend(), false));
-      if (slot == ds_limit) return -1; ds_slots[slot] = true; return slot;
-    }
-
-    void DropSamplerSlot(uint32_t slot) { 
-      if (slot == -1) return; sampler_slots[slot] = false;
-    }
-    void DropGeneralSlot(uint32_t slot) { 
-      if (slot == -1) return; general_slots[slot] = false;
-    }
-    void DropRTSlot(uint32_t slot) {
-      if (slot == -1) return; rt_slots[slot] = false;
-    }
-    void DropDSSlot(uint32_t slot) {
-      if (slot == -1) return; ds_slots[slot] = false;
-    }
+    void ObtainSamplerSlot(D12DescriptorSlot& slot) { slot.Acquire(sampler_slots); }
+    void ObtainGeneralSlot(D12DescriptorSlot& slot) { slot.Acquire(general_slots); }
+    void ObtainRTSlot(D12DescriptorSlot& slot) { slot.Acquire(rt_slots); }
+    void ObtainDSSlot(D12DescriptorSlot& slot) { slot.Acquire(ds_slots); }
 
   public:
+    void SubmitAndWait(ID3D12CommandList* commands);
     bool WaitForIdle();
     bool PrepareFrame(uint32_t width, uint32_t height) override;
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
+
+  private:
+    friend std::unique_ptr<Device> CreateD12Device(const std::string& name, const DeviceDesc& desc);
+    D12Device(const std::string& name, const DeviceDesc& desc);
+    void Open();
 
   public:
-    D12Device(const std::string& name);
     virtual ~D12Device();
   };
 }

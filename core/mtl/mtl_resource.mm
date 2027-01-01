@@ -103,7 +103,7 @@ namespace RayGene3D
     return MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget | MTLTextureUsagePixelFormatView;
   }
 
-  void MTLResource::Initialize()
+  void MTLResource::CreateStorage()
   {
     auto device = reinterpret_cast<MTLDevice*>(&this->GetDevice());
     id<MTLDevice> mtl_device = device->GetDevice();
@@ -113,7 +113,6 @@ namespace RayGene3D
     case TYPE_BUFFER:
     {
       const auto size = levels_or_length * layers_or_stride;
-      // newBufferWithLength returns +1; the member takes ownership and Discard() releases it.
       buffer = [mtl_device newBufferWithLength:size options:get_buffer_options(hint)];
       BLAST_DEBUG("Allocating %llu bytes [%s]", (unsigned long long)buffer.allocatedSize, name.c_str());
 
@@ -167,9 +166,7 @@ namespace RayGene3D
       const bool has_interop = interop.first != nullptr && interop.second > 0;
       desc.storageMode = has_interop ? MTLStorageModeShared : MTLStorageModePrivate;
       desc.usage = get_texture_usage(usage);
-      // newTextureWithDescriptor returns +1; the member takes ownership and Discard() releases it.
       texture = [mtl_device newTextureWithDescriptor:desc];
-      [desc release];
       BLAST_DEBUG("Allocating %llu bytes [%s]", (unsigned long long)texture.allocatedSize, name.c_str());
 
       // Upload the initial data in the same layout Vulkan uses: layer-major, then mip level,
@@ -214,18 +211,18 @@ namespace RayGene3D
   {
   }
 
-  void MTLResource::Blit(const std::shared_ptr<Resource>& resource)
+  void MTLResource::Blit(Resource& resource)
   {
   }
 
-  void* MTLResource::Map()
+  void* MTLResource::MapNative()
   {
     if (type != TYPE_BUFFER || !buffer) return nullptr;
 
     return [buffer contents];
   }
 
-  void MTLResource::Unmap()
+  void MTLResource::UnmapNative() noexcept
   {
     if (type != TYPE_BUFFER || !buffer) return;
 
@@ -236,19 +233,6 @@ namespace RayGene3D
   {
   }
 
-  void MTLResource::Discard()
-  {
-    for (const auto& view : views)
-    {
-      reinterpret_cast<MTLView*>(view.get())->Discard();
-    }
-
-    [buffer release];
-    buffer = nil;
-    [texture release];
-    texture = nil;
-  }
-
   MTLResource::MTLResource(const std::string& name,
     Device& device,
     const Resource::BufferDesc& desc,
@@ -256,7 +240,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    MTLResource::Initialize();
+    CreateStorage();
   }
 
   MTLResource::MTLResource(const std::string& name,
@@ -266,7 +250,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    MTLResource::Initialize();
+    CreateStorage();
   }
 
   MTLResource::MTLResource(const std::string& name,
@@ -276,7 +260,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    MTLResource::Initialize();
+    CreateStorage();
   }
 
   MTLResource::MTLResource(const std::string& name,
@@ -286,11 +270,12 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    MTLResource::Initialize();
+    CreateStorage();
   }
 
   MTLResource::~MTLResource()
   {
-    MTLResource::Discard();
+    EndMapping();
+    views.clear();
   }
 }

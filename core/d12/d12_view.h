@@ -28,6 +28,7 @@ THE SOFTWARE.
 
 
 #pragma once
+#include "d12_descriptor.h"
 #include "../view.h"
 
 #include <dxgi.h>
@@ -42,18 +43,19 @@ namespace RayGene3D
     D3D12_GPU_VIRTUAL_ADDRESS address;
 
   protected:
-    uint32_t slot{ uint32_t(-1) };
+    D12DescriptorSlot slot;
 
   public:
     D3D12_GPU_VIRTUAL_ADDRESS GetAddress() const { return address; }
 
   public:
-    uint32_t GetSlot() const { return slot; }
+    uint32_t GetSlot() const { return slot.GetIndex(); }
+
+  private:
+    void CreateNativeView();
 
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     D12View(const std::string& name,

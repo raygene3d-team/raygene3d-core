@@ -35,5 +35,5 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  std::unique_ptr<Device> CreateMTLDevice(const std::string& name);
+  std::unique_ptr<Device> CreateMTLDevice(const std::string& name, const DeviceDesc& desc);
 }

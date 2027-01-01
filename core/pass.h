@@ -54,19 +54,17 @@ namespace RayGene3D
   public:
     struct RTAttachment
     {
-      std::shared_ptr<View> view;
+      ViewBinding view;
       RTValue value;
     };
 
     struct DSAttachment
     {
-      std::shared_ptr<View> view;
+      ViewBinding view;
       DSValue value;
     };
 
   protected:
-    // Views reference their resource by reference. Release these owners last.
-    std::vector<std::shared_ptr<Resource>> attachment_resources;
     std::vector<RTAttachment> rt_attachments;
     std::vector<DSAttachment> ds_attachments;
 
@@ -82,7 +80,7 @@ namespace RayGene3D
     Device& device;
 
   protected:
-    std::list<std::shared_ptr<Config>> configs;
+    std::list<std::unique_ptr<Config>> configs;
 
   public:
     void SetType(Type type) { this->type = type; }
@@ -96,7 +94,7 @@ namespace RayGene3D
     const Device& GetDevice() const { return device; }
 
   public:
-    virtual const std::shared_ptr<Config>& CreateConfig(const std::string& name,
+    virtual Config& CreateConfig(const std::string& name,
       const std::string& source,
       Config::Compilation compilation,
       const std::pair<const std::pair<std::string, std::string>*, size_t>& defines,
@@ -104,7 +102,7 @@ namespace RayGene3D
       const Config::RCState& rc_state,
       const Config::DSState& ds_state,
       const Config::OMState& om_state) = 0;
-    virtual const std::shared_ptr<Config>& CreateConfig(const std::string& name,
+    virtual Config& CreateConfig(const std::string& name,
       const std::string& path,
       const std::string& file,
       Config::Compilation compilation,
@@ -114,15 +112,13 @@ namespace RayGene3D
       const Config::DSState& ds_state,
       const Config::OMState& om_state) = 0;
     //void VisitConfig(std::function<void(const std::shared_ptr<Config>&)> visitor) { for (const auto& effect : effects) visitor(effect); }
-    void DestroyConfig(const std::shared_ptr<Config>& config) 
-    { 
-      if(config) configs.remove(config);
+    void DestroyConfig(Config& config)
+    {
+      std::erase_if(configs, [target = &config](const auto& item) { return item.get() == target; });
     }
 
   public:
-    void Initialize() override = 0;
     void Use() override = 0;
-    void Discard() override = 0;
 
   public:
     Pass(const std::string& name,
@@ -137,7 +133,4 @@ namespace RayGene3D
     virtual ~Pass();
   };
 
-  typedef std::shared_ptr<Pass> SPtrPass;
-  typedef std::weak_ptr<Pass> WPtrPass;
-  typedef std::unique_ptr<Pass> UPtrPass;
 }

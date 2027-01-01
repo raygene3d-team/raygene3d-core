@@ -49,22 +49,23 @@ namespace RayGene3D
   public:
     const std::vector<id<MTLSamplerState>>& GetSamplerStates() const { return sampler_states; }
 
+  private:
+    void PrepareBindings();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     MTLBatch(const std::string& name,
       Config& config,
       const std::pair<const Batch::Entity*, size_t>& entities,
       const std::pair<const Batch::Sampler*, size_t>& samplers,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views);
+      const std::pair<const ViewBinding*, size_t>& ub_views,
+      const std::pair<const ViewBinding*, size_t>& sb_views,
+      const std::pair<const ViewBinding*, size_t>& ri_views,
+      const std::pair<const ViewBinding*, size_t>& wi_views,
+      const std::pair<const ViewBinding*, size_t>& rb_views,
+      const std::pair<const ViewBinding*, size_t>& wb_views);
     virtual ~MTLBatch();
     MTLBatch(const MTLBatch&) = delete;
     MTLBatch& operator=(const MTLBatch&) = delete;

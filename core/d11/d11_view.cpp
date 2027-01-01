@@ -37,14 +37,8 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void D11View::Initialize()
+  void D11View::CreateNativeView()
   {
-    if (view)
-    {
-      BLAST_DEBUG("Initializing existing View: %s", name.c_str());
-      return;
-    }
-
     D11Resource* resource = reinterpret_cast<D11Resource*>(&this->GetResource());
     D11Device* device = reinterpret_cast<D11Device*>(&resource->GetDevice());
 
@@ -218,7 +212,9 @@ namespace RayGene3D
       srv_desc.Format = srv_desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : srv_desc.Format;
       srv_desc.Format = srv_desc.Format == DXGI_FORMAT_D16_UNORM ? DXGI_FORMAT_R16_UNORM : srv_desc.Format;
 
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateShaderResourceView(resource->GetResource(), &srv_desc, reinterpret_cast<ID3D11ShaderResourceView**>(&view)));
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> created;
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateShaderResourceView(resource->GetResource(), &srv_desc, created.GetAddressOf()));
+      view = std::move(created);
       GetSRView()->GetDesc(&info.srv_desc);
       break;
     }
@@ -291,7 +287,9 @@ namespace RayGene3D
       rtv_desc.Format = rtv_desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : rtv_desc.Format;
       rtv_desc.Format = rtv_desc.Format == DXGI_FORMAT_D16_UNORM ? DXGI_FORMAT_R16_UNORM : rtv_desc.Format;
 
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateRenderTargetView(resource->GetResource(), &rtv_desc, reinterpret_cast<ID3D11RenderTargetView**>(&view)));
+      Microsoft::WRL::ComPtr<ID3D11RenderTargetView> created;
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateRenderTargetView(resource->GetResource(), &rtv_desc, created.GetAddressOf()));
+      view = std::move(created);
       GetRTView()->GetDesc(&info.rtv_desc);
       break;
     }
@@ -348,7 +346,9 @@ namespace RayGene3D
       dsv_desc.Format = dsv_desc.Format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ? DXGI_FORMAT_D24_UNORM_S8_UINT : dsv_desc.Format;
       dsv_desc.Format = dsv_desc.Format == DXGI_FORMAT_R16_UNORM ? DXGI_FORMAT_D16_UNORM : dsv_desc.Format;
 
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateDepthStencilView(resource->GetResource(), &dsv_desc, reinterpret_cast<ID3D11DepthStencilView**>(&view)));
+      Microsoft::WRL::ComPtr<ID3D11DepthStencilView> created;
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateDepthStencilView(resource->GetResource(), &dsv_desc, created.GetAddressOf()));
+      view = std::move(created);
       GetDSView()->GetDesc(&info.dsv_desc);
       break;
     }
@@ -417,7 +417,9 @@ namespace RayGene3D
       }
       }
 
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateUnorderedAccessView(resource->GetResource(), &uav_desc, reinterpret_cast<ID3D11UnorderedAccessView**>(&view)));
+      Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> created;
+      BLAST_ASSERT(S_OK == device->GetDevice()->CreateUnorderedAccessView(resource->GetResource(), &uav_desc, created.GetAddressOf()));
+      view = std::move(created);
       GetUAView()->GetDesc(&info.uav_desc);
       break;
     }
@@ -431,15 +433,6 @@ namespace RayGene3D
   {
   }
 
-  void D11View::Discard()
-  {
-    if (view)
-    { 
-      view->Release(); 
-      view = nullptr;
-    }
-  }
-
   D11View::D11View(const std::string& name,
     Resource& resource,
     Usage usage,
@@ -448,11 +441,8 @@ namespace RayGene3D
     View::Bind bind)
     : View(name, resource, usage, levels_or_length, layers_or_stride, bind)
   {
-    D11View::Initialize();
+    CreateNativeView();
   }
 
-  D11View::~D11View()
-  {
-    D11View::Discard();
-  }
+  D11View::~D11View() = default;
 }

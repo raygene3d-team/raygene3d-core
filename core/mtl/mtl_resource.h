@@ -51,28 +51,29 @@ namespace RayGene3D
     }
 
   public:
-    const std::shared_ptr<View>& CreateView(const std::string& name,
+    View& CreateView(const std::string& name,
       Usage usage,
       const Range& levels_or_length = Range{ 0u, size_t(-1) },
       const Range& layers_or_stride = Range{ 0u, size_t(-1) },
       View::Bind bind = View::BIND_UNKNOWN) override
     {
-      return views.emplace_back(new MTLView(name, *this, usage, levels_or_length, layers_or_stride, bind));
+      return GetOrCreateView<MTLView>(name, usage, levels_or_length, layers_or_stride, bind);
     }
 
   public:
     void Commit() override;
     void Retrieve() override;
-    void Blit(const std::shared_ptr<Resource>& resource) override;
+    void Blit(Resource& resource) override;
+
+  private:
+    void* MapNative() override;
+    void UnmapNative() noexcept override;
+
+  private:
+    void CreateStorage();
 
   public:
-    void* Map() override;
-    void Unmap() override;
-
-  public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     MTLResource(const std::string& name,

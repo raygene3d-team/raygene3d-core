@@ -41,7 +41,7 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void MTLBatch::Initialize()
+  void MTLBatch::PrepareBindings()
   {
     auto config = reinterpret_cast<MTLConfig*>(&this->GetConfig());
     auto pass = reinterpret_cast<MTLPass*>(&config->GetPass());
@@ -113,9 +113,7 @@ namespace RayGene3D
       desc.lodMinClamp = sampler.min_lod;
       desc.lodMaxClamp = sampler.max_lod;
 
-      // newSamplerStateWithDescriptor returns +1; the element takes ownership.
       sampler_states.at(i) = [mtl_device newSamplerStateWithDescriptor:desc];
-      [desc release];
       BLAST_ASSERT(sampler_states.at(i) != nil);
     }
 
@@ -140,7 +138,7 @@ namespace RayGene3D
     // Binds a view as a buffer (at its offset) or a texture view (type/mip/slice from the view), at the shader index.
     // extra_offset is the per-entity byte offset (Entity::sb_offset) applied to shader-buffer views,
     // matching the dynamic offsets used by the Vulkan and D3D12 backends.
-    const auto bind_resource = [](const std::shared_ptr<View>& view, uint32_t index, uint32_t extra_offset, id<MTLRenderCommandEncoder> render, id<MTLComputeCommandEncoder> compute)
+    const auto bind_resource = [](const ViewBinding& view, uint32_t index, uint32_t extra_offset, id<MTLRenderCommandEncoder> render, id<MTLComputeCommandEncoder> compute)
     {
       if (!view) return;
       auto resource = reinterpret_cast<MTLResource*>(&view->GetResource());
@@ -167,7 +165,7 @@ namespace RayGene3D
     // samplers, then ub, sb, rb, ri, wb, wi, each taking the next running index. SPIRV-Cross keeps
     // that N as the Metal index in the matching table (buffer / texture / sampler), so the running
     // index must start after the samplers and must include every declared view.
-    const auto bind_views = [&](const std::shared_ptr<View>* views, size_t count, uint32_t& index,
+    const auto bind_views = [&](const ViewBinding* views, size_t count, uint32_t& index,
       id<MTLRenderCommandEncoder> render, id<MTLComputeCommandEncoder> compute, uint32_t extra_offset = 0u)
     {
       for (size_t i = 0; i < count; ++i, ++index)
@@ -201,7 +199,7 @@ namespace RayGene3D
       }
 
       // Buffers used by the mesh stage must also be bound on the mesh stage (bind_resource covers vertex/fragment only).
-      const auto bind_mesh = [&](const std::shared_ptr<View>& view, uint32_t index, uint32_t extra_offset)
+      const auto bind_mesh = [&](const ViewBinding& view, uint32_t index, uint32_t extra_offset)
       {
         bind_resource(view, index, extra_offset, render, nil);
         if (!view) return;
@@ -212,7 +210,7 @@ namespace RayGene3D
           [render setMeshBuffer:resource->GetNative() offset:offset atIndex:index];
         }
       };
-      const auto bind_mesh_views = [&](const std::shared_ptr<View>* views, size_t count, uint32_t& index)
+      const auto bind_mesh_views = [&](const ViewBinding* views, size_t count, uint32_t& index)
       {
         for (size_t i = 0; i < count; ++i, ++index)
         {
@@ -385,33 +383,20 @@ namespace RayGene3D
     // TYPE_TRACING is not supported on Metal; no work is encoded.
   }
 
-  void MTLBatch::Discard()
-  {
-    for (auto& sampler : sampler_states)
-    {
-      [sampler release];
-      sampler = nil;
-    }
-    sampler_states.clear();
-  }
-
   MTLBatch::MTLBatch(const std::string& name,
     Config& config,
     const std::pair<const Batch::Entity*, size_t>& entities,
     const std::pair<const Batch::Sampler*, size_t>& samplers,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wb_views)
+    const std::pair<const ViewBinding*, size_t>& ub_views,
+    const std::pair<const ViewBinding*, size_t>& sb_views,
+    const std::pair<const ViewBinding*, size_t>& ri_views,
+    const std::pair<const ViewBinding*, size_t>& wi_views,
+    const std::pair<const ViewBinding*, size_t>& rb_views,
+    const std::pair<const ViewBinding*, size_t>& wb_views)
     : Batch(name, config, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views)
   {
-    MTLBatch::Initialize();
+    PrepareBindings();
   }
 
-  MTLBatch::~MTLBatch()
-  {
-    MTLBatch::Discard();
-  }
+  MTLBatch::~MTLBatch() = default;
 }

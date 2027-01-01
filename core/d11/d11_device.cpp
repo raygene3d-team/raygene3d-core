@@ -40,14 +40,8 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void D11Device::Initialize()
+  void D11Device::Open()
   {
-    if (device)
-    {
-      BLAST_DEBUG("Initializing existing Device: %s", name.c_str());
-      return;
-    }
-
     Microsoft::WRL::ComPtr<IDXGIFactory> factory;
     BLAST_ASSERT(S_OK == CreateDXGIFactory(IID_PPV_ARGS(factory.GetAddressOf())));
 
@@ -67,7 +61,7 @@ namespace RayGene3D
 
     const auto create = [&](UINT flags) {
       return D3D11CreateDevice(adapter.Get(), driver_type, nullptr, flags, &feature_level, 1,
-        D3D11_SDK_VERSION, &device, nullptr, &context);
+        D3D11_SDK_VERSION, device.ReleaseAndGetAddressOf(), nullptr, context.ReleaseAndGetAddressOf());
     };
     auto result = create(device_flags);
     if (debug && result == DXGI_ERROR_SDK_COMPONENT_MISSING)
@@ -78,14 +72,12 @@ namespace RayGene3D
     }
     BLAST_ASSERT(SUCCEEDED(result));
 
-    ID3D11Device1* device1 = nullptr;
-    ID3D11DeviceContext1* context1 = nullptr;
-    BLAST_ASSERT(S_OK == device->QueryInterface(__uuidof(ID3D11Device1), reinterpret_cast<void**>(&device1)));
-    BLAST_ASSERT(S_OK == context->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void**>(&context1)));
-    context->Release();
-    context = context1;
-    device->Release();
-    device = device1;
+    Microsoft::WRL::ComPtr<ID3D11Device1> device1;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
+    BLAST_ASSERT(S_OK == device.As(&device1));
+    BLAST_ASSERT(S_OK == context.As(&context1));
+    context = std::move(context1);
+    device = std::move(device1);
 
     // D3D11 path uses neither ray tracing nor mesh shaders (feature level 11_1 only).
     BLAST_LOG("Device is created on %s [RT:%s, MS:%s]",
@@ -120,20 +112,11 @@ namespace RayGene3D
       //IDXGIFactory* dxgi_factory = nullptr;
       //BLAST_ASSERT(S_OK == dxgi_adapter->GetParent(__uuidof(IDXGIFactory), (void**)&dxgi_factory));
 
-      BLAST_ASSERT(S_OK == factory->CreateSwapChain(device, &swapchain_desc, &swapchain));
+      BLAST_ASSERT(S_OK == factory->CreateSwapChain(device.Get(), &swapchain_desc, swapchain.GetAddressOf()));
 
-      BLAST_ASSERT(S_OK == swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&backbuffer));
+      BLAST_ASSERT(S_OK == swapchain->GetBuffer(0, IID_PPV_ARGS(backbuffer.GetAddressOf())));
     }
 
-    //for (auto& resource : resources)
-    //{
-    //  if (resource) { resource->Initialize(); }
-    //}
-
-    //for (auto& pass : passes)
-    //{
-    //  if (pass) { pass->Initialize(); }
-    //}
   }
 
 
@@ -142,11 +125,10 @@ namespace RayGene3D
     if (!width || !height) return false;
     if (width == extent_x && height == extent_y) return true;
     context->ClearState();
-    backbuffer->Release();
-    backbuffer = nullptr;
+    backbuffer.Reset();
     context->Flush();
     BLAST_ASSERT(S_OK == swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0));
-    BLAST_ASSERT(S_OK == swapchain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)));
+    BLAST_ASSERT(S_OK == swapchain->GetBuffer(0, IID_PPV_ARGS(backbuffer.GetAddressOf())));
     DXGI_SWAP_CHAIN_DESC desc{};
     BLAST_ASSERT(S_OK == swapchain->GetDesc(&desc));
     extent_x = desc.BufferDesc.Width;
@@ -211,13 +193,13 @@ namespace RayGene3D
 
     if (screen && backbuffer)
     {
-      context->CopyResource(backbuffer, reinterpret_cast<D11Resource*>(screen.get())->GetResource());
+      context->CopyResource(backbuffer.Get(), reinterpret_cast<D11Resource*>(screen)->GetResource());
     }
 
     if (swapchain)
     {
       const auto result = swapchain->Present(0, 0);
-      if (debug && device) LogD3DMessages<ID3D11InfoQueue, D3D11_MESSAGE>(device);
+      if (debug && device) LogD3DMessages<ID3D11InfoQueue, D3D11_MESSAGE>(device.Get());
       if (FAILED(result))
       {
         BLAST_ERROR("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
@@ -228,36 +210,13 @@ namespace RayGene3D
   }
 
 
-  void D11Device::Discard()
+  D11Device::~D11Device()
   {
     if (context) context->ClearState();
     passes.clear();
-    screen.reset();
+    screen = nullptr;
     resources.clear();
-    if (debug && device) LogD3DMessages<ID3D11InfoQueue, D3D11_MESSAGE>(device);
-    if (backbuffer)
-    {
-      backbuffer->Release();
-      backbuffer = nullptr;
-    }
-
-    if (swapchain)
-    {
-      swapchain->Release();
-      swapchain = nullptr;
-    }
-
-    if (context)
-    {
-      context->Release();
-      context = nullptr;
-    }
-
-    if (device)
-    {
-      device->Release();
-      device = nullptr;
-    }
+    if (debug && device) LogD3DMessages<ID3D11InfoQueue, D3D11_MESSAGE>(device.Get());
   }
 
 
@@ -424,13 +383,9 @@ namespace RayGene3D
   //{
   //}
 
-  D11Device::D11Device(const std::string& name) 
-    : Device(name)
+  D11Device::D11Device(const std::string& name, const DeviceDesc& desc)
+    : Device(name, desc)
   {
   }
 
-  D11Device::~D11Device()
-  {
-    Discard();
-  }
 }

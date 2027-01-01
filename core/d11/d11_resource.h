@@ -34,12 +34,14 @@ THE SOFTWARE.
 #include <dxgi.h>
 #include <d3d11_1.h>
 
+#include <wrl/client.h>
+
 namespace RayGene3D
 {
   class D11Resource : public Resource
   {
   protected:
-    ID3D11Resource* resource{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
 
     union Info
     {
@@ -52,33 +54,35 @@ namespace RayGene3D
   public:
     void Commit() override;
     void Retrieve() override;
-    void Blit(const std::shared_ptr<Resource>& resource) override;
+    void Blit(Resource& resource) override;
 
-    void* Map() override;
-    void Unmap() override;
+  private:
+    void* MapNative() override;
+    void UnmapNative() noexcept override;
 
   public:
     void SetResource(ID3D11Resource* resource) { this->resource = resource; }
-    ID3D11Resource* GetResource() { return resource; }
-    ID3D11Buffer* GetBuffer() const { return reinterpret_cast<ID3D11Buffer*>(resource); }
-    ID3D11Texture1D* GetTexture1D() const { return reinterpret_cast<ID3D11Texture1D*>(resource); }
-    ID3D11Texture2D* GetTexture2D() const { return reinterpret_cast<ID3D11Texture2D*>(resource); }
-    ID3D11Texture3D* GetTexture3D() const { return reinterpret_cast<ID3D11Texture3D*>(resource); }
+    ID3D11Resource* GetResource() { return resource.Get(); }
+    ID3D11Buffer* GetBuffer() const { return reinterpret_cast<ID3D11Buffer*>(resource.Get()); }
+    ID3D11Texture1D* GetTexture1D() const { return reinterpret_cast<ID3D11Texture1D*>(resource.Get()); }
+    ID3D11Texture2D* GetTexture2D() const { return reinterpret_cast<ID3D11Texture2D*>(resource.Get()); }
+    ID3D11Texture3D* GetTexture3D() const { return reinterpret_cast<ID3D11Texture3D*>(resource.Get()); }
 
   public:
-    const std::shared_ptr<View>& CreateView(const std::string& name,
+    View& CreateView(const std::string& name,
       Usage usage, 
       const Range& levels_or_length = Range{ 0u, size_t(-1) },
       const Range& layers_or_stride = Range{ 0u, size_t(-1) },
       View::Bind bind = View::BIND_UNKNOWN) override
     {
-      return views.emplace_back(new D11View(name, *this, usage, levels_or_length, layers_or_stride, bind));
+      return GetOrCreateView<D11View>(name, usage, levels_or_length, layers_or_stride, bind);
     }
 
+  private:
+    void CreateStorage();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     D11Resource(const std::string& name,

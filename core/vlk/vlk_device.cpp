@@ -29,7 +29,6 @@ THE SOFTWARE.
 
 #include "vlk_device.h"
 #include <stdexcept>
-#include "vlk_fault.h"
 
 namespace RayGene3D
 {
@@ -126,18 +125,16 @@ namespace RayGene3D
     info.ppEnabledExtensionNames = extensions.data();
     info.enabledLayerCount = uint32_t(layers.size());
     info.ppEnabledLayerNames = layers.data();
-    CheckVulkan(vkCreateInstance(&info, nullptr, &instance), "vkCreateInstance");
+    VkInstance handle{};
+    CheckVulkan(vkCreateInstance(&info, nullptr, &handle), "vkCreateInstance");
+    instance.reset(handle);
     BLAST_LOG("Vulkan instance: API 1.2, validation %s, debug utils %s, portability enumeration %s",
       layers.empty() ? "off" : "on", debug_utils_enabled ? "on" : "off", portability ? "on" : "off");
   }
 
   void VLKDevice::DestroyInstance()
   {
-    if (instance)
-    {
-      vkDestroyInstance(instance, nullptr);
-      instance = nullptr;
-    }
+    VLKDestroyHandle(instance);
   }
 
   void VLKDevice::CreatePool()
@@ -146,34 +143,29 @@ namespace RayGene3D
     pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pool_info.queueFamilyIndex = family;
     pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    BLAST_ASSERT(VK_SUCCESS == vkCreateCommandPool(device, &pool_info, nullptr, &command_pool));
+    BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device.get(), pool_info, command_pool));
 
-    {
-      VkCommandBufferAllocateInfo allocate_info = {};
-      allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-      allocate_info.commandPool = command_pool;
-      allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-      allocate_info.commandBufferCount = 1;
-      BLAST_ASSERT(VK_SUCCESS == vkAllocateCommandBuffers(device, &allocate_info, &command_buffer));
-    }
+    // The two frame commands live until the pool itself is destroyed.
+    command_buffer = AllocateCommandBuffer().release();
+    present_command_buffer = AllocateCommandBuffer().release();
+  }
 
-    {
-      VkCommandBufferAllocateInfo allocate_info = {};
-      allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-      allocate_info.commandPool = command_pool;
-      allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-      allocate_info.commandBufferCount = 1;
-      BLAST_ASSERT(VK_SUCCESS == vkAllocateCommandBuffers(device, &allocate_info, &present_command_buffer));
-    }
+  VLKCommandBufferHandle VLKDevice::AllocateCommandBuffer() const
+  {
+    VkCommandBufferAllocateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    info.commandPool = command_pool.get();
+    info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    info.commandBufferCount = 1;
+
+    VkCommandBuffer command{};
+    BLAST_ASSERT(VK_SUCCESS == vkAllocateCommandBuffers(device.get(), &info, &command));
+    return VLKCommandBufferHandle(command, { device.get(), command_pool.get() });
   }
 
   void VLKDevice::DestroyPool()
   {
-    if (device && command_pool)
-    {
-      vkDestroyCommandPool(device, command_pool, nullptr);
-      command_pool = nullptr;
-    }
+    VLKDestroyHandle(command_pool);
   }
 
   void VLKDevice::CreateMessenger()
@@ -197,26 +189,21 @@ namespace RayGene3D
     createInfo.pfnUserCallback = debug_fn;
     createInfo.pUserData = nullptr;
 
-    auto vkCreateDebugUtilsMessengerEXT = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
-    if (!vkCreateDebugUtilsMessengerEXT ||
-        vkCreateDebugUtilsMessengerEXT(instance, &createInfo, nullptr, &messenger) != VK_SUCCESS)
-    {
-      messenger = nullptr;
+    const auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+      vkGetInstanceProcAddr(instance.get(), "vkCreateDebugUtilsMessengerEXT"));
+    const auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+      vkGetInstanceProcAddr(instance.get(), "vkDestroyDebugUtilsMessengerEXT"));
+    if (VLKCreateHandle(instance.get(), createInfo, messenger, create, destroy) != VK_SUCCESS)
       BLAST_WARN("Vulkan debug messenger unavailable");
-    }
 
-    vkSetDebugUtilsObjectNameEXT = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectNameEXT");
+    vkSetDebugUtilsObjectNameEXT = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(instance.get(), "vkSetDebugUtilsObjectNameEXT");
   }
 
 
   void VLKDevice::DestroyMessenger()
   {
     vkSetDebugUtilsObjectNameEXT = nullptr;
-    if (!instance || !messenger) return;
-    auto vkDestroyDebugUtilsMessengerEXT = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
-    if (vkDestroyDebugUtilsMessengerEXT)
-      vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
-    messenger = nullptr;
+    VLKDestroyHandle(messenger);
   }
 
   void VLKDevice::CreateSurface()
@@ -227,37 +214,33 @@ namespace RayGene3D
     create_info.dpy = reinterpret_cast<Display*>(display);
     create_info.window = reinterpret_cast<Window>(window);
     create_info.flags = 0;
-    CheckVulkan(vkCreateXlibSurfaceKHR(instance, &create_info, nullptr, &surface), "vkCreateXlibSurfaceKHR");
+    CheckVulkan(VLKCreateHandle(instance.get(), create_info, surface), "vkCreateXlibSurfaceKHR");
 #elif _WIN32
     auto create_info = VkWin32SurfaceCreateInfoKHR{};
     create_info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
     create_info.hwnd = reinterpret_cast<HWND>(window);
     create_info.hinstance = reinterpret_cast<HINSTANCE>(display);
     create_info.flags = 0;
-    CheckVulkan(vkCreateWin32SurfaceKHR(instance, &create_info, nullptr, &surface), "vkCreateWin32SurfaceKHR");
+    CheckVulkan(VLKCreateHandle(instance.get(), create_info, surface), "vkCreateWin32SurfaceKHR");
 #elif __APPLE__
     auto create_info = VkMetalSurfaceCreateInfoEXT{};
     create_info.sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
     create_info.pLayer = reinterpret_cast<CAMetalLayer*>(window);
-    CheckVulkan(vkCreateMetalSurfaceEXT(instance, &create_info, nullptr, &surface), "vkCreateMetalSurfaceEXT");
+    CheckVulkan(VLKCreateHandle(instance.get(), create_info, surface), "vkCreateMetalSurfaceEXT");
 #endif
   }
 
 
   void VLKDevice::DestroySurface()
   {
-    if (instance && surface)
-    {
-      vkDestroySurfaceKHR(instance, surface, nullptr);
-      surface = nullptr;
-    }
+    VLKDestroyHandle(surface);
   }
 
   void VLKDevice::CreateDevice()
   {
     const auto adapters = EnumerateVulkan<VkPhysicalDevice>("vkEnumeratePhysicalDevices",
       [&](uint32_t* count, VkPhysicalDevice* data) {
-        return vkEnumeratePhysicalDevices(instance, count, data);
+        return vkEnumeratePhysicalDevices(instance.get(), count, data);
       });
     if (adapters.empty()) throw std::runtime_error("Vulkan found no physical devices");
     if (ordinal >= adapters.size())
@@ -294,7 +277,7 @@ namespace RayGene3D
     {
       if (!queues[i].queueCount || (queues[i].queueFlags & required) != required) continue;
       VkBool32 present = VK_FALSE;
-      CheckVulkan(vkGetPhysicalDeviceSurfaceSupportKHR(adapter, i, surface, &present),
+      CheckVulkan(vkGetPhysicalDeviceSurfaceSupportKHR(adapter, i, surface.get(), &present),
         "vkGetPhysicalDeviceSurfaceSupportKHR");
       if (present)
       {
@@ -391,8 +374,10 @@ namespace RayGene3D
     info.queueCreateInfoCount = 1;
     info.enabledExtensionCount = uint32_t(extensions.size());
     info.ppEnabledExtensionNames = extensions.data();
-    CheckVulkan(vkCreateDevice(adapter, &info, nullptr, &device), "vkCreateDevice");
-    vkGetDeviceQueue(device, family, 0, &queue);
+    VkDevice handle{};
+    CheckVulkan(vkCreateDevice(adapter, &info, nullptr, &handle), "vkCreateDevice");
+    device.reset(handle);
+    vkGetDeviceQueue(device.get(), family, 0, &queue);
 
     name = std::string(properties.deviceName) + " (Vulkan API)";
     BLAST_LOG("Vulkan GPU [%u] %s (detected: %zu), device API %u.%u.%u", ordinal, properties.deviceName,
@@ -415,35 +400,30 @@ namespace RayGene3D
 
   void VLKDevice::DestroyDevice()
   {
-    if (device)
-    {
-      vkDestroyDevice(device, nullptr);
-      device = nullptr;
-
-      queue = nullptr;
-      family = -1;
-    }
+    VLKDestroyHandle(device);
+    queue = nullptr;
+    family = -1;
   }
 
   bool VLKDevice::CreateSwapchain()
   {
     VkSurfaceCapabilitiesKHR caps{};
-    CheckVulkan(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(adapter, surface, &caps),
+    CheckVulkan(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(adapter, surface.get(), &caps),
       "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
       throw std::runtime_error("The Vulkan surface cannot receive backbuffer copies");
 
     const auto formats = EnumerateVulkan<VkSurfaceFormatKHR>("vkGetPhysicalDeviceSurfaceFormatsKHR",
       [&](uint32_t* count, VkSurfaceFormatKHR* data) {
-        return vkGetPhysicalDeviceSurfaceFormatsKHR(adapter, surface, count, data);
+        return vkGetPhysicalDeviceSurfaceFormatsKHR(adapter, surface.get(), count, data);
       });
     const auto modes = EnumerateVulkan<VkPresentModeKHR>("vkGetPhysicalDeviceSurfacePresentModesKHR",
       [&](uint32_t* count, VkPresentModeKHR* data) {
-        return vkGetPhysicalDeviceSurfacePresentModesKHR(adapter, surface, count, data);
+        return vkGetPhysicalDeviceSurfacePresentModesKHR(adapter, surface.get(), count, data);
       });
 
     VkSwapchainCreateInfoKHR info{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
-    info.surface = surface;
+    info.surface = surface.get();
     info.minImageCount = std::max(3u, caps.minImageCount);
     if (caps.maxImageCount) info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
     // The renderer copies BGRA bytes directly, without a color conversion pass.
@@ -487,15 +467,14 @@ namespace RayGene3D
     info.presentMode = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end()
       ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
     info.clipped = VK_TRUE;
-    info.oldSwapchain = swapchain;
-    VkSwapchainKHR replacement{};
-    const auto result = vkCreateSwapchainKHR(device, &info, nullptr, &replacement);
+    info.oldSwapchain = swapchain.get();
+    VLKSwapchainHandle replacement;
+    const auto result = VLKCreateHandle(device.get(), info, replacement);
     if (result == VK_ERROR_DEVICE_LOST) DeviceLost("vkCreateSwapchainKHR");
     CheckVulkan(result, "vkCreateSwapchainKHR");
-    DestroySwapchain();
-    swapchain = replacement;
+    swapchain = std::move(replacement);
     images = EnumerateVulkan<VkImage>("vkGetSwapchainImagesKHR", [&](uint32_t* count, VkImage* data) {
-      return vkGetSwapchainImagesKHR(device, swapchain, count, data);
+      return vkGetSwapchainImagesKHR(device.get(), swapchain.get(), count, data);
     });
     if (images.empty()) throw std::runtime_error("Vulkan swapchain returned no images");
     BLAST_LOG("Swapchain: %ux%u, %zu images, BGRA8 %s, %s", extent_x, extent_y, images.size(),
@@ -516,9 +495,9 @@ namespace RayGene3D
     if (!width || !height) return false;
     if (!recreate_swapchain && width == extent_x && height == extent_y) return true;
 
-    auto idle = vkDeviceWaitIdle(device);
+    auto idle = vkDeviceWaitIdle(device.get());
 #ifdef RAYGENE_VULKAN_FAULT_TESTS
-    SimulateDeviceLoss(idle, device, presented_frames, "vkDeviceWaitIdle-resize");
+    SimulateDeviceLoss(idle, device.get(), presented_frames, "vkDeviceWaitIdle-resize");
 #endif
     if (idle == VK_ERROR_DEVICE_LOST) DeviceLost("vkDeviceWaitIdle-resize");
     BLAST_ASSERT(idle == VK_SUCCESS);
@@ -535,15 +514,11 @@ namespace RayGene3D
 
   void VLKDevice::DestroySwapchain()
   {
-    if (device && swapchain)
-    {
-      vkDestroySwapchainKHR(device, swapchain, nullptr);
-      swapchain = nullptr;
-    }
+    VLKDestroyHandle(swapchain);
   }
 
 
-  void VLKDevice::Initialize()
+  void VLKDevice::Open()
   {
     CreateInstance();
     CreateMessenger();
@@ -559,7 +534,7 @@ namespace RayGene3D
   void VLKDevice::Use()
   {
     if (device_lost) throw std::runtime_error("Cannot render after VK_ERROR_DEVICE_LOST");
-    auto src_image = reinterpret_cast<VLKResource*>(screen.get())->GetImage();
+    auto src_image = reinterpret_cast<VLKResource*>(screen)->GetImage();
     {
       {
         auto begin_info = VkCommandBufferBeginInfo{};
@@ -586,7 +561,8 @@ namespace RayGene3D
       }
 
       {
-        BLAST_ASSERT(VK_SUCCESS == vkResetFences(device, 1, &fence));
+        const auto frame_fence = fence.get();
+        BLAST_ASSERT(VK_SUCCESS == vkResetFences(device.get(), 1, &frame_fence));
 
         std::vector<VkSemaphore> waits;
         std::vector<VkPipelineStageFlags> stages;
@@ -601,16 +577,16 @@ namespace RayGene3D
         submit_info.pCommandBuffers = &command_buffer;
         submit_info.signalSemaphoreCount = uint32_t(signals.size());
         submit_info.pSignalSemaphores = signals.data();
-        auto submitted = vkQueueSubmit(queue, 1, &submit_info, fence);
+        auto submitted = vkQueueSubmit(queue, 1, &submit_info, fence.get());
 #ifdef RAYGENE_VULKAN_FAULT_TESTS
-        SimulateDeviceLoss(submitted, device, presented_frames, "vkQueueSubmit-render");
+        SimulateDeviceLoss(submitted, device.get(), presented_frames, "vkQueueSubmit-render");
 #endif
         if (submitted == VK_ERROR_DEVICE_LOST) DeviceLost("vkQueueSubmit-render");
         BLAST_ASSERT(submitted == VK_SUCCESS);
 
-        auto waited = vkWaitForFences(device, 1, &fence, true, UINT64_MAX);
+        auto waited = vkWaitForFences(device.get(), 1, &frame_fence, true, UINT64_MAX);
 #ifdef RAYGENE_VULKAN_FAULT_TESTS
-        SimulateDeviceLoss(waited, device, presented_frames, "vkWaitForFences-render");
+        SimulateDeviceLoss(waited, device.get(), presented_frames, "vkWaitForFences-render");
 #endif
         if (waited == VK_ERROR_DEVICE_LOST) DeviceLost("vkWaitForFences-render");
         BLAST_ASSERT(waited == VK_SUCCESS);
@@ -620,10 +596,10 @@ namespace RayGene3D
 
     {
       uint32_t image_index = 0;
-      auto acquired = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX,
-        imageAvailableSemaphore, VK_NULL_HANDLE, &image_index);
+      auto acquired = vkAcquireNextImageKHR(device.get(), swapchain.get(), UINT64_MAX,
+        imageAvailableSemaphore.get(), VK_NULL_HANDLE, &image_index);
 #ifdef RAYGENE_VULKAN_FAULT_TESTS
-      SimulateDeviceLoss(acquired, device, presented_frames, "vkAcquireNextImageKHR");
+      SimulateDeviceLoss(acquired, device.get(), presented_frames, "vkAcquireNextImageKHR");
 #endif
       if (acquired == VK_ERROR_DEVICE_LOST) DeviceLost("vkAcquireNextImageKHR");
       if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
@@ -730,19 +706,19 @@ namespace RayGene3D
 
       VkSubmitInfo submitInfo = {};
       submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-      VkSemaphore waitSemaphores[] = { imageAvailableSemaphore };
+      VkSemaphore waitSemaphores[] = { imageAvailableSemaphore.get() };
       VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_TRANSFER_BIT };
       submitInfo.waitSemaphoreCount = 1;
       submitInfo.pWaitSemaphores = waitSemaphores;
       submitInfo.pWaitDstStageMask = waitStages;
       submitInfo.commandBufferCount = 1;
       submitInfo.pCommandBuffers = &present_command_buffer;
-      VkSemaphore signalSemaphores[] = { renderFinishedSemaphore };
+      VkSemaphore signalSemaphores[] = { renderFinishedSemaphores.at(image_index).get() };
       submitInfo.signalSemaphoreCount = 1;
       submitInfo.pSignalSemaphores = signalSemaphores;
       auto submitted = vkQueueSubmit(queue, 1, &submitInfo, VK_NULL_HANDLE);
 #ifdef RAYGENE_VULKAN_FAULT_TESTS
-      SimulateDeviceLoss(submitted, device, presented_frames, "vkQueueSubmit-present");
+      SimulateDeviceLoss(submitted, device.get(), presented_frames, "vkQueueSubmit-present");
 #endif
       if (submitted == VK_ERROR_DEVICE_LOST) DeviceLost("vkQueueSubmit-present");
       BLAST_ASSERT(submitted == VK_SUCCESS);
@@ -751,14 +727,14 @@ namespace RayGene3D
       presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
       presentInfo.waitSemaphoreCount = 1;
       presentInfo.pWaitSemaphores = signalSemaphores;
-      VkSwapchainKHR swapchains[] = { swapchain };
+      VkSwapchainKHR swapchains[] = { swapchain.get() };
       presentInfo.swapchainCount = 1;
       presentInfo.pSwapchains = swapchains;
       presentInfo.pImageIndices = &image_index;
       presentInfo.pResults = nullptr;
       auto presented = vkQueuePresentKHR(queue, &presentInfo);
 #ifdef RAYGENE_VULKAN_FAULT_TESTS
-      SimulateDeviceLoss(presented, device, presented_frames, "vkQueuePresentKHR");
+      SimulateDeviceLoss(presented, device.get(), presented_frames, "vkQueuePresentKHR");
 #endif
       if (presented == VK_ERROR_DEVICE_LOST) DeviceLost("vkQueuePresentKHR");
       if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR)
@@ -773,35 +749,24 @@ namespace RayGene3D
   {
     VkSemaphoreCreateInfo semaphoreInfo = {};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    BLAST_ASSERT(VK_SUCCESS == vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailableSemaphore));
-    BLAST_ASSERT(VK_SUCCESS == vkCreateSemaphore(device, &semaphoreInfo, nullptr, &renderFinishedSemaphore));
+    BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device.get(), semaphoreInfo, imageAvailableSemaphore));
+    // Reacquiring an image lets us reuse the semaphore from its previous presentation.
+    renderFinishedSemaphores.resize(images.size());
+    for (auto& semaphore : renderFinishedSemaphores)
+      BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device.get(), semaphoreInfo, semaphore));
 
     VkFenceCreateInfo create_info = {};
     create_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     create_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    BLAST_ASSERT(VK_SUCCESS == vkCreateFence(device, &create_info, nullptr, &fence));
+    BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device.get(), create_info, fence));
   }
 
 
   void VLKDevice::DestroyFence()
   {
-    if (device && imageAvailableSemaphore)
-    { 
-      vkDestroySemaphore(device, imageAvailableSemaphore, nullptr); 
-      imageAvailableSemaphore = nullptr;
-    }
-
-    if (device && renderFinishedSemaphore)
-    {
-      vkDestroySemaphore(device, renderFinishedSemaphore, nullptr);
-      renderFinishedSemaphore = nullptr;
-    }
-
-    if (fence)
-    {
-      vkDestroyFence(device, fence, nullptr);
-      fence = nullptr;
-    }
+    VLKDestroyHandle(imageAvailableSemaphore);
+    renderFinishedSemaphores.clear();
+    VLKDestroyHandle(fence);
   }
 
 
@@ -810,28 +775,19 @@ namespace RayGene3D
     const auto size = staging_size;
     const auto usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     staging_buffer = CreateBuffer("device_staging_buffer", size, usage);
-    const auto requirements = GetRequirements(staging_buffer);
+    const auto requirements = GetRequirements(staging_buffer.get());
     const auto property = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     const auto index = GetMemoryIndex(property, requirements.memoryTypeBits);
-    staging_memory = AllocateMemory(requirements.size, index, false);
+    staging_memory = AllocateMemory(requirements.size, index, false, "device_staging_buffer");
 
-    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device, staging_buffer, staging_memory, 0));
+    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device.get(), staging_buffer.get(), staging_memory.get(), 0));
   }
 
 
   void VLKDevice::DestroyStaging()
   {
-    if (staging_buffer)
-    {
-      vkDestroyBuffer(device, staging_buffer, nullptr);
-      staging_buffer = nullptr;
-    }
-
-    if (staging_memory)
-    {
-      vkFreeMemory(device, staging_memory, nullptr);
-      staging_memory = nullptr;
-    }
+    VLKDestroyHandle(staging_buffer);
+    VLKDestroyHandle(staging_memory);
   }
 
 
@@ -842,33 +798,22 @@ namespace RayGene3D
     const auto size = scratch_size;
     const auto usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     scratch_buffer = CreateBuffer("device_scratch_buffer", size, usage);
-    const auto requirements = GetRequirements(scratch_buffer);
+    const auto requirements = GetRequirements(scratch_buffer.get());
     const auto property = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     const auto index = GetMemoryIndex(property, requirements.memoryTypeBits);
     scratch_memory = AllocateMemory(requirements.size, index, true);
 
-    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device, scratch_buffer, scratch_memory, 0));
+    BLAST_ASSERT(VK_SUCCESS == vkBindBufferMemory(device.get(), scratch_buffer.get(), scratch_memory.get(), 0));
 
-    scratch_address = GetAddress(scratch_buffer);
+    scratch_address = GetAddress(scratch_buffer.get());
   }
 
 
 
   void VLKDevice::DestroyScratch()
   {
-    if (!ray_tracing_supported) return;
-
-    if (scratch_buffer)
-    {
-      vkDestroyBuffer(device, scratch_buffer, nullptr);
-      scratch_buffer = nullptr;
-    }
-
-    if (scratch_memory)
-    {
-      vkFreeMemory(device, scratch_memory, nullptr);
-      scratch_memory = nullptr;
-    }
+    VLKDestroyHandle(scratch_buffer);
+    VLKDestroyHandle(scratch_memory);
   }
 
   uint32_t VLKDevice::GetMemoryIndex(VkMemoryPropertyFlags flags, uint32_t bits) const
@@ -887,12 +832,12 @@ namespace RayGene3D
     VkBufferDeviceAddressInfo info{};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
     info.buffer = buffer;
-    return vkGetBufferDeviceAddress(device, &info);
+    return vkGetBufferDeviceAddress(device.get(), &info);
   };
 
-  VkBuffer VLKDevice::CreateBuffer(const char* name, VkDeviceSize size, VkBufferUsageFlags usage, VkBufferCreateFlags flags) const
+  VLKBufferHandle VLKDevice::CreateBuffer(const char* name, VkDeviceSize size, VkBufferUsageFlags usage, VkBufferCreateFlags flags) const
   {
-    VkBuffer buffer{ nullptr };
+    VLKBufferHandle buffer;
 
     VkBufferCreateInfo info{};
     info.sType                  = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -903,23 +848,23 @@ namespace RayGene3D
     info.queueFamilyIndexCount  = 0;
     info.pQueueFamilyIndices    = nullptr;
 
-    BLAST_ASSERT(VK_SUCCESS == vkCreateBuffer(device, &info, nullptr, &buffer));
+    BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device.get(), info, buffer));
 
     VkDebugUtilsObjectNameInfoEXT name_info{};
     name_info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
     name_info.objectType = VK_OBJECT_TYPE_BUFFER; // or VK_OBJECT_TYPE_IMAGE, VK_OBJECT_TYPE_IMAGE_VIEW, etc.
-    name_info.objectHandle = reinterpret_cast<uint64_t>(buffer);
+    name_info.objectHandle = reinterpret_cast<uint64_t>(buffer.get());
     name_info.pObjectName = name;
 
-    if (vkSetDebugUtilsObjectNameEXT) vkSetDebugUtilsObjectNameEXT(device, &name_info);
+    if (vkSetDebugUtilsObjectNameEXT) vkSetDebugUtilsObjectNameEXT(device.get(), &name_info);
 
     return buffer;
   };
 
-  VkImage VLKDevice::CreateImage(const char* name, VkImageType type, VkFormat format, VkExtent3D extent,
+  VLKImageHandle VLKDevice::CreateImage(const char* name, VkImageType type, VkFormat format, VkExtent3D extent,
     uint32_t mipmaps, uint32_t layers, VkImageUsageFlags usage, VkImageCreateFlags flags) const
   {
-    VkImage image{ nullptr };
+    VLKImageHandle image;
 
     VkImageCreateInfo info{};
     info.sType                  = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -936,15 +881,15 @@ namespace RayGene3D
     info.queueFamilyIndexCount  = 0;
     info.pQueueFamilyIndices    = nullptr;
     info.initialLayout          = VK_IMAGE_LAYOUT_UNDEFINED; //properties.empty() ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_PREINITIALIZED;
-    BLAST_ASSERT(VK_SUCCESS == vkCreateImage(device, &info, nullptr, &image));
+    BLAST_ASSERT(VK_SUCCESS == VLKCreateHandle(device.get(), info, image));
 
     VkDebugUtilsObjectNameInfoEXT name_info{};
     name_info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
     name_info.objectType = VK_OBJECT_TYPE_IMAGE; //VK_OBJECT_TYPE_BUFFER, VK_OBJECT_TYPE_IMAGE_VIEW, etc.
-    name_info.objectHandle = reinterpret_cast<uint64_t>(image);
+    name_info.objectHandle = reinterpret_cast<uint64_t>(image.get());
     name_info.pObjectName = name;
 
-    if (vkSetDebugUtilsObjectNameEXT) vkSetDebugUtilsObjectNameEXT(device, &name_info);
+    if (vkSetDebugUtilsObjectNameEXT) vkSetDebugUtilsObjectNameEXT(device.get(), &name_info);
 
     return image;
   };
@@ -952,7 +897,7 @@ namespace RayGene3D
   VkMemoryRequirements VLKDevice::GetRequirements(VkBuffer buffer) const
   {
     VkMemoryRequirements requirements{};
-    vkGetBufferMemoryRequirements(device, buffer, &requirements);
+    vkGetBufferMemoryRequirements(device.get(), buffer, &requirements);
 
     return requirements;
   };
@@ -960,14 +905,14 @@ namespace RayGene3D
   VkMemoryRequirements VLKDevice::GetRequirements(VkImage image) const
   {
     VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(device, image, &requirements);
+    vkGetImageMemoryRequirements(device.get(), image, &requirements);
 
     return requirements;
   };
 
-  VkDeviceMemory VLKDevice::AllocateMemory(VkDeviceSize size, uint32_t index, bool addressable, const char* owner) const
+  VLKMemoryHandle VLKDevice::AllocateMemory(VkDeviceSize size, uint32_t index, bool addressable, const char* owner) const
   {
-    VkDeviceMemory memory{ nullptr };
+    VLKMemoryHandle memory;
 
     VkMemoryAllocateFlagsInfo flags_info{};
     flags_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
@@ -979,7 +924,7 @@ namespace RayGene3D
     info.allocationSize    = size;
     info.memoryTypeIndex   = index;
     const auto result = VulkanCreationResult(owner, [&] {
-      return vkAllocateMemory(device, &info, nullptr, &memory);
+      return VLKCreateHandle(device.get(), info, memory);
     });
     if (result == VK_ERROR_DEVICE_LOST) DeviceLost("vkAllocateMemory");
     if (result != VK_SUCCESS)
@@ -1004,7 +949,7 @@ namespace RayGene3D
   //  vkUnmapMemory(device, memory);
   //}
 
-  void VLKDevice::Discard()
+  VLKDevice::~VLKDevice()
   {
     if (device)
     {
@@ -1014,20 +959,16 @@ namespace RayGene3D
       }
       else
       {
-        const auto result = vkDeviceWaitIdle(device);
+        const auto result = vkDeviceWaitIdle(device.get());
         if (result != VK_SUCCESS)
           BLAST_ERROR("vkDeviceWaitIdle during shutdown failed (%sVkResult %d)",
             result == VK_ERROR_DEVICE_LOST ? "VK_ERROR_DEVICE_LOST, " : "", int(result));
       }
     }
 
-    // The base Device lists otherwise outlive VkDevice. Explicitly discard
-    // children as other owners may retain shared pointers during unwinding.
-    for (const auto& pass : passes) pass->Discard();
+    // The final presentation may still read the screen until the wait above.
     passes.clear();
-    if (screen) screen->Discard();
-    screen.reset();
-    for (const auto& resource : resources) resource->Discard();
+    screen = nullptr;
     resources.clear();
 
     DestroyScratch();
@@ -1041,13 +982,11 @@ namespace RayGene3D
     DestroyInstance();
   }
 
-  VLKDevice::VLKDevice(const std::string& name) 
-    : Device(name)
+  VLKDevice::VLKDevice(const std::string& name, const DeviceDesc& desc)
+    : Device(name, desc)
+    , allow_ray_tracing(desc.allow_ray_tracing)
+    , allow_mesh_shaders(desc.allow_mesh_shaders)
   {
   }
 
-  VLKDevice::~VLKDevice()
-  {
-    Discard();
-  }
 }

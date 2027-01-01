@@ -31,38 +31,29 @@ THE SOFTWARE.
 #include "../batch.h"
 //#include "vlk_mesh.h"
 
-#ifdef __linux__
-#define VK_USE_PLATFORM_XLIB_KHR
-#elif _WIN32
-#define VK_USE_PLATFORM_WIN32_KHR
-#elif __APPLE__
-#define VK_USE_PLATFORM_METAL_EXT
-#endif
-#define VK_ENABLE_BETA_EXTENSIONS
-#include <vulkan/vulkan.h>
+#include "vlk_common.h"
 
 namespace RayGene3D
 {
   class VLKBatch : public Batch
   {
-    bool discarded{ false };
   protected:
-    VkDescriptorPool pool{ nullptr };
-    VkPipelineLayout layout{ nullptr };
+    VLKDescriptorPoolHandle pool;
+    VLKPipelineLayoutHandle layout;
 
   protected:
-    VkPipeline pipeline{ nullptr };
+    VLKPipelineHandle pipeline;
 
   protected:
-    VkDeviceMemory table_memory{ nullptr };
-    VkBuffer table_buffer{ nullptr };
+    VLKMemoryHandle table_memory;
+    VLKBufferHandle table_buffer;
     VkStridedDeviceAddressRegionKHR rgen_region{};
     VkStridedDeviceAddressRegionKHR miss_region{};
     VkStridedDeviceAddressRegionKHR xhit_region{};
     VkStridedDeviceAddressRegionKHR call_region{};
 
   protected:
-    std::vector<VkSampler> sampler_states;
+    std::vector<VLKSamplerHandle> sampler_states;
 
   protected:
     std::array<VkDescriptorSet, 1> sets;
@@ -72,7 +63,7 @@ namespace RayGene3D
 
   protected:
     std::vector<VkPushConstantRange> constants; //TODO: ???
-    std::vector<VkDescriptorSetLayout> tables;
+    VLKDescriptorSetLayoutHandle table;
 
   protected:
     //struct RTXItem
@@ -84,19 +75,16 @@ namespace RayGene3D
 //std::vector<RTXItem> blas_items;
 //std::vector<RTXItem> tlas_items;
 
-    std::vector<VkDeviceMemory> blas_memories;
-    std::vector<VkBuffer> blas_buffers;
-    std::vector<VkAccelerationStructureKHR> blas_items;
+    std::vector<VLKMemoryHandle> blas_memories;
+    std::vector<VLKBufferHandle> blas_buffers;
+    std::vector<VLKAccelerationStructureHandle> blas_items;
 
-    VkDeviceMemory tlas_memory{ nullptr };
-    VkBuffer tlas_buffer{ nullptr };
-    VkAccelerationStructureKHR tlas_item{ nullptr };
+    VLKMemoryHandle tlas_memory;
+    VLKBufferHandle tlas_buffer;
+    VLKAccelerationStructureHandle tlas_item;
 
-    VkDeviceMemory instances_memory{ nullptr };
-    VkBuffer instances_buffer{ nullptr };
-
-    VkCommandBuffer command_buffer{ nullptr };
-    VkFence fence{ nullptr };
+    VLKMemoryHandle instances_memory;
+    VLKBufferHandle instances_buffer;
 
   protected:
     PFN_vkCreateRayTracingPipelinesKHR vkCreateRayTracingPipelinesKHR{ nullptr };
@@ -116,19 +104,20 @@ namespace RayGene3D
     PFN_vkCmdBuildAccelerationStructuresKHR vkCmdBuildAccelerationStructuresKHR{ nullptr };
     PFN_vkDestroyAccelerationStructureKHR vkDestroyAccelerationStructureKHR{ nullptr };
 
+  private:
+    void PrepareBindings();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   //public:
-  //  const std::shared_ptr<Mesh>& CreateMesh(const std::string& name,
+  //  Mesh& CreateMesh(const std::string& name,
   //    const std::pair<const Mesh::Subset*, uint32_t>& subsets,
-  //    const std::pair<const std::shared_ptr<View>*, uint32_t>& vtx_views = {},
-  //    const std::pair<const std::shared_ptr<View>*, uint32_t>& idx_views = {}
+  //    const std::pair<const ViewBinding*, uint32_t>& vtx_views = {},
+  //    const std::pair<const ViewBinding*, uint32_t>& idx_views = {}
   //  ) override
   //  {
-  //    return meshes.emplace_back(new VLKMesh(name, *this, subsets, vtx_views, idx_views));
+  //    return meshes.emplace_back(std::make_shared<VLKMesh>(name, *this, subsets, vtx_views, idx_views));
   //  }
 
   public:
@@ -136,12 +125,12 @@ namespace RayGene3D
       Config& config,
       const std::pair<const Entity*, size_t>& entities,
       const std::pair<const Sampler*, size_t>& samplers = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views = {}
+      const std::pair<const ViewBinding*, size_t>& ub_views = {},
+      const std::pair<const ViewBinding*, size_t>& sb_views = {},
+      const std::pair<const ViewBinding*, size_t>& ri_views = {},
+      const std::pair<const ViewBinding*, size_t>& wi_views = {},
+      const std::pair<const ViewBinding*, size_t>& rb_views = {},
+      const std::pair<const ViewBinding*, size_t>& wb_views = {}
     );
     virtual ~VLKBatch();
   };

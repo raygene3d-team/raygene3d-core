@@ -33,19 +33,9 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void Core::Initialize()
-  {
-    device->Initialize();
-  }
-
   void Core::Use()
   {
     device->Use();
-  }
-
-  void Core::Discard()
-  {
-    device->Discard();
   }
 
   namespace
@@ -55,7 +45,7 @@ namespace RayGene3D
       const char* api;
       Core::DeviceType type;
       const char* name;
-      std::unique_ptr<Device> (*create)(const std::string&);
+      std::unique_ptr<Device> (*create)(const std::string&, const DeviceDesc&);
     };
 
     // The first compiled backend is the platform default.
@@ -89,7 +79,7 @@ namespace RayGene3D
     throw std::invalid_argument("Unavailable device_api '" + api + "'. Built backends:" + available);
   }
 
-  Core::Core(DeviceType type)
+  Core::Core(DeviceType type, const DeviceDesc& desc)
     : Usable("raygene3d-core")
     , type(type)
   {
@@ -97,7 +87,7 @@ namespace RayGene3D
     {
       if (backend.type == type)
       {
-        device = backend.create(backend.name);
+        device = backend.create(backend.name, desc);
         return;
       }
     }

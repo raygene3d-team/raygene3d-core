@@ -39,7 +39,7 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void MTLPass::Initialize()
+  void MTLPass::CreateAttachments()
   {
     if (type == TYPE_GRAPHIC)
     {
@@ -76,8 +76,7 @@ namespace RayGene3D
         depth.clearDepth = ds_value.first ? ds_value.first.value() : 0.0f;
       }
 
-      // renderPassDescriptor is autoreleased, so retain it for the lifetime of this pass.
-      render_pass_descriptor = [descriptor retain];
+      render_pass_descriptor = descriptor;
     }
   }
 
@@ -89,41 +88,23 @@ namespace RayGene3D
     id<MTLCommandBuffer> command_buffer = device->GetCommandBuffer();
 
     if (type == TYPE_GRAPHIC)
+      encoder = [command_buffer renderCommandEncoderWithDescriptor:render_pass_descriptor];
+    else if (type == TYPE_COMPUTE)
+      encoder = [command_buffer computeCommandEncoder];
+    else
+      return;
+
+    struct EncodingScope
     {
-      MTLRenderPassDescriptor* descriptor = render_pass_descriptor;
-      id<MTLRenderCommandEncoder> render = [command_buffer renderCommandEncoderWithDescriptor:descriptor];
-      encoder = render;
-
-      for (const auto& config : configs)
+      id __strong& active;
+      ~EncodingScope()
       {
-        config->Use();
+        [active endEncoding];
+        active = nil;
       }
+    } encoding{ encoder };
 
-      [render endEncoding];
-      encoder = nil;
-    }
-
-    if (type == TYPE_COMPUTE)
-    {
-      id<MTLComputeCommandEncoder> compute = [command_buffer computeCommandEncoder];
-      encoder = compute;
-
-      for (const auto& config : configs)
-      {
-        config->Use();
-      }
-
-      [compute endEncoding];
-      encoder = nil;
-    }
-
-    // TYPE_TRACING is not supported on Metal (no ray tracing pipeline); configs are skipped.
-  }
-
-  void MTLPass::Discard()
-  {
-    [render_pass_descriptor release];
-    render_pass_descriptor = nil;
+    for (const auto& config : configs) config->Use();
   }
 
   MTLPass::MTLPass(const std::string& name,
@@ -136,11 +117,11 @@ namespace RayGene3D
     const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments)
     : Pass(name, device, type, size_x, size_y, layers, rt_attachments, ds_attachments)
   {
-    MTLPass::Initialize();
+    CreateAttachments();
   }
 
   MTLPass::~MTLPass()
   {
-    MTLPass::Discard();
+    configs.clear();
   }
 }

@@ -37,14 +37,8 @@ THE SOFTWARE.
 namespace RayGene3D
 {
 
-  void D11Resource::Initialize()
+  void D11Resource::CreateStorage()
   {
-    if (resource)
-    {
-      BLAST_DEBUG("Initializing existing Resource: %s", name.c_str());
-      return;
-    }
-
     D11Device* device = reinterpret_cast<D11Device*>(&this->GetDevice());
 
     const auto get_usage = [this]()
@@ -214,18 +208,20 @@ namespace RayGene3D
       buffer_desc.MiscFlags = get_misc();
       buffer_desc.StructureByteStride = layers_or_stride;
 
+      Microsoft::WRL::ComPtr<ID3D11Buffer> created;
       if (interop.first == nullptr || interop.second == 0)
       {
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateBuffer(&buffer_desc,
-          nullptr, reinterpret_cast<ID3D11Buffer**>(&resource)));        
+          nullptr, created.GetAddressOf()));
       }
       else
       {
         const auto subresource = populate_buffer_subresources_fn(interop);
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateBuffer(&buffer_desc,
-          &subresource, reinterpret_cast<ID3D11Buffer**>(&resource)));
+          &subresource, created.GetAddressOf()));
       }
 
+      resource = std::move(created);
       GetBuffer()->GetDesc(&info.buffer_desc);
       break;
     }
@@ -255,18 +251,20 @@ namespace RayGene3D
       //  arr_sd_items[i * levels_or_length + j].SysMemPitch = size / mip_extent_y;
       //  arr_sd_items[i * levels_or_length + j].SysMemSlicePitch = size / (mip_extent_x * mip_extent_y);
       //}
+      Microsoft::WRL::ComPtr<ID3D11Texture1D> created;
       if (interop.first == nullptr || interop.second == 0)
       {
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture1D(&tex1d_desc,
-          nullptr, reinterpret_cast<ID3D11Texture1D**>(&resource)));
+          nullptr, created.GetAddressOf()));
       }
       else
       {
         const auto subresources = populate_texture_subresources_fn(interop);
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture1D(&tex1d_desc,
-          subresources.data(), reinterpret_cast<ID3D11Texture1D**>(&resource)));
+          subresources.data(), created.GetAddressOf()));
       }
 
+      resource = std::move(created);
       GetTexture1D()->GetDesc(&info.tex1d_desc);
       break;
     }
@@ -313,18 +311,20 @@ namespace RayGene3D
       //  }
       //}
 
+      Microsoft::WRL::ComPtr<ID3D11Texture2D> created;
       if (interop.first == nullptr || interop.second == 0)
       {
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture2D(&tex2d_desc,
-          nullptr, reinterpret_cast<ID3D11Texture2D**>(&resource)));
+          nullptr, created.GetAddressOf()));
       }
       else
       {
         const auto subresources = populate_texture_subresources_fn(interop);
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture2D(&tex2d_desc,
-          subresources.data(), reinterpret_cast<ID3D11Texture2D**>(&resource)));
+          subresources.data(), created.GetAddressOf()));
       }
       
+      resource = std::move(created);
       GetTexture2D()->GetDesc(&info.tex2d_desc);
       break;
     }
@@ -356,18 +356,20 @@ namespace RayGene3D
       //  arr_sd_items[i * levels_or_length + j].SysMemSlicePitch = size / (mip_extent_x * mip_extent_y);
       //}
 
+      Microsoft::WRL::ComPtr<ID3D11Texture3D> created;
       if (interop.first == nullptr || interop.second == 0)
       {
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture3D(&tex3d_desc,
-          nullptr, reinterpret_cast<ID3D11Texture3D**>(&resource)));
+          nullptr, created.GetAddressOf()));
       }
       else
       {
         const auto subresources = populate_texture_subresources_fn(interop);
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateTexture3D(&tex3d_desc,
-          subresources.data(), reinterpret_cast<ID3D11Texture3D**>(&resource)));
+          subresources.data(), created.GetAddressOf()));
       }
 
+      resource = std::move(created);
       GetTexture3D()->GetDesc(&info.tex3d_desc);
       break;
     }
@@ -376,28 +378,10 @@ namespace RayGene3D
       break;
     }
 
-    for (auto& view : views)
-    {
-      view->Initialize();
-    }
   }
 
   void D11Resource::Use()
   {
-  }
-
-  void D11Resource::Discard()
-  {
-    for (auto& view : views)
-    {
-      view->Discard();
-    }
-
-    if (resource)
-    {
-      resource->Release();
-      resource = nullptr;
-    }
   }
 
 
@@ -507,18 +491,17 @@ namespace RayGene3D
     //temp_resource->Release();
   }
 
-  void D11Resource::Blit(const std::shared_ptr<Resource>& resource)
+  void D11Resource::Blit(Resource& resource)
   {
     D11Device* device = reinterpret_cast<D11Device*>(&this->GetDevice());
 
-    if (resource)
     {
-      device->GetContext()->CopyResource(this->resource, reinterpret_cast<D11Resource*>(resource.get())->GetResource());
+      device->GetContext()->CopyResource(this->resource.Get(), reinterpret_cast<D11Resource*>(&resource)->GetResource());
     }   
   }
 
 
-  void* D11Resource::Map()
+  void* D11Resource::MapNative()
   {
     D11Device* device = reinterpret_cast<D11Device*>(&this->GetDevice());
 
@@ -528,12 +511,12 @@ namespace RayGene3D
     }
 
     D3D11_MAPPED_SUBRESOURCE mapped_subres{ 0 };
-    BLAST_ASSERT(S_OK == device->GetContext()->Map(this->resource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped_subres));
+    BLAST_ASSERT(S_OK == device->GetContext()->Map(this->resource.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped_subres));
 
     return mapped_subres.pData;
   }
 
-  void D11Resource::Unmap()
+  void D11Resource::UnmapNative() noexcept
   {
     D11Device* device = reinterpret_cast<D11Device*>(&this->GetDevice());
 
@@ -542,7 +525,7 @@ namespace RayGene3D
       return;
     }
 
-    device->GetContext()->Unmap(this->resource, 0);
+    device->GetContext()->Unmap(this->resource.Get(), 0);
   }
 
   D11Resource::D11Resource(const std::string& name,
@@ -552,7 +535,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D11Resource::Initialize();
+    CreateStorage();
   }
 
   D11Resource::D11Resource(const std::string& name,
@@ -562,7 +545,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D11Resource::Initialize();
+    CreateStorage();
   }
 
   D11Resource::D11Resource(const std::string& name,
@@ -572,7 +555,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D11Resource::Initialize();
+    CreateStorage();
   }
 
   D11Resource::D11Resource(const std::string& name,
@@ -582,11 +565,12 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D11Resource::Initialize();
+    CreateStorage();
   }
 
   D11Resource::~D11Resource()
   {
-    D11Resource::Discard();
+    EndMapping();
+    views.clear();
   }
 }

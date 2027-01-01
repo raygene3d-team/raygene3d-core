@@ -39,16 +39,16 @@ namespace RayGene3D
   class MTLView : public View
   {
   protected:
-    id view{ nil };                    // id<MTLTexture> or id<MTLBuffer>, borrowed from the base resource or owned_view
-    id<MTLTexture> owned_view{ nil };  // texture view created by this object (nil when view is the base object)
+    id view{ nil }; // Base buffer, texture or derived texture view.
 
   public:
     id GetView() const { return view; }
 
+  private:
+    void CreateNativeView();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     MTLView(const std::string& name,

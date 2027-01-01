@@ -31,38 +31,29 @@ THE SOFTWARE.
 #include "../pass.h"
 #include "vlk_config.h"
 
-#ifdef __linux__
-#define VK_USE_PLATFORM_XLIB_KHR
-#elif _WIN32
-#define VK_USE_PLATFORM_WIN32_KHR
-#elif __APPLE__
-#define VK_USE_PLATFORM_METAL_EXT
-#endif
-#define VK_ENABLE_BETA_EXTENSIONS
-#include <vulkan/vulkan.h>
+#include "vlk_common.h"
 
 namespace RayGene3D
 {
   class VLKPass : public Pass
   {
-    bool discarded{ false };
   protected:
     VkCommandBuffer command_buffer{ nullptr };
-    VkFence fence{ nullptr };
+    VLKFenceHandle fence;
 
     std::vector<VkImageView> attachment_views;
     std::vector<VkClearValue> attachment_values;
     std::vector<VkAttachmentDescription> attachment_descs;
 
-    VkFramebuffer framebuffer{ nullptr };
-    VkRenderPass renderpass{ nullptr };
+    VLKRenderPassHandle renderpass;
+    VLKFramebufferHandle framebuffer;
 
   public:
     VkCommandBuffer GetCommandBuffer() const { return command_buffer; }
-    VkRenderPass GetRenderPass() const { return renderpass; }
+    VkRenderPass GetRenderPass() const { return renderpass.get(); }
 
   public:
-    const std::shared_ptr<Config>& CreateConfig(const std::string& name,
+    Config& CreateConfig(const std::string& name,
       const std::string& source,
       Config::Compilation compilation,
       const std::pair<const std::pair<std::string, std::string>*, size_t>& defines,
@@ -71,9 +62,9 @@ namespace RayGene3D
       const Config::DSState& ds_state,
       const Config::OMState& om_state) override
     {
-      return configs.emplace_back(new VLKConfig(name, *this, source, compilation, defines, ia_state, rc_state, ds_state, om_state));
+      return *configs.emplace_back(std::make_unique<VLKConfig>(name, *this, source, compilation, defines, ia_state, rc_state, ds_state, om_state));
     }
-    const std::shared_ptr<Config>& CreateConfig(const std::string& name,
+    Config& CreateConfig(const std::string& name,
       const std::string& path,
       const std::string& file,
       Config::Compilation compilation,
@@ -83,13 +74,14 @@ namespace RayGene3D
       const Config::DSState& ds_state,
       const Config::OMState& om_state) override
     {
-      return configs.emplace_back(new VLKConfig(name, *this, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state));
+      return *configs.emplace_back(std::make_unique<VLKConfig>(name, *this, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state));
     }
 
+  private:
+    void CreateAttachments();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     VLKPass(const std::string& name,

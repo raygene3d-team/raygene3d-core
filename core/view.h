@@ -49,6 +49,10 @@ namespace RayGene3D
    
   protected:
     Resource& resource;
+    friend class Batch;
+    friend class Pass;
+    friend class Resource;
+    size_t bindings{ 0 };
 
   protected:
     Usage usage{ USAGE_UNKNOWN };
@@ -73,9 +77,7 @@ namespace RayGene3D
     const Range& GetLayersOrStride() const { return layers_or_stride; }
 
   public:
-    void Initialize() override = 0;
     void Use() override = 0;
-    void Discard() override = 0;
 
     View(const std::string& name,
       Resource& resource,
@@ -86,7 +88,18 @@ namespace RayGene3D
     virtual ~View();
   };
 
-  typedef std::shared_ptr<View> SPtrView;
-  typedef std::weak_ptr<View> WPtrView;
-  typedef std::unique_ptr<View> UPtrView;
+
+  // Nullable input for optional draw arguments and unused shader slots.
+  // The resource owns the view. Pass and Batch track installed bindings.
+  class ViewBinding
+  {
+    View* view{};
+  public:
+    ViewBinding() = default;
+    ViewBinding(std::nullptr_t) noexcept {}
+    ViewBinding(View& value) noexcept : view(&value) {}
+    explicit operator bool() const noexcept { return view != nullptr; }
+    View* operator->() const noexcept { return view; }
+    View* get() const noexcept { return view; }
+  };
 }

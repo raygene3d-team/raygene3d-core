@@ -68,9 +68,9 @@ namespace RayGene3D
   public:
     struct Entity
     {
-      std::vector<std::shared_ptr<View>> va_views; //vertex arrays
-      std::vector<std::shared_ptr<View>> ia_views; //index_arrays
-      std::shared_ptr<View> arg_view;
+      std::vector<ViewBinding> va_views; //vertex arrays
+      std::vector<ViewBinding> ia_views; //index_arrays
+      ViewBinding arg_view;
       Range ins_or_grid_x;
       Range vtx_or_grid_y;
       Range idx_or_grid_z;
@@ -122,24 +122,22 @@ namespace RayGene3D
     };
 
   protected:
-    // Keep the backing resources alive through view removal in ~Batch().
-    std::vector<std::shared_ptr<Resource>> bound_resources;
     std::vector<Entity> entities;
 
   protected:
     std::vector<Sampler> samplers;
 
   protected:
-    std::vector<std::shared_ptr<View>> ub_views; //uniform buffers
-    std::vector<std::shared_ptr<View>> sb_views; //shifted buffers
+    std::vector<ViewBinding> ub_views; //uniform buffers
+    std::vector<ViewBinding> sb_views; //shifted buffers
 
   protected:
-    std::vector<std::shared_ptr<View>> ri_views; //read-only images
-    std::vector<std::shared_ptr<View>> wi_views; //read-write images
+    std::vector<ViewBinding> ri_views; //read-only images
+    std::vector<ViewBinding> wi_views; //read-write images
 
   protected:
-    std::vector<std::shared_ptr<View>> rb_views; //read-only buffers
-    std::vector<std::shared_ptr<View>> wb_views; //read-write buffers
+    std::vector<ViewBinding> rb_views; //read-only buffers
+    std::vector<ViewBinding> wb_views; //read-write buffers
 
     template<class Visitor>
     void ForEachBoundView(Visitor visit) const
@@ -155,42 +153,37 @@ namespace RayGene3D
     }
 
   //protected:
-  //  std::list<std::shared_ptr<Mesh>> meshes;
+  //  std::list<std::unique_ptr<Mesh>> meshes;
     
   public:
     Config& GetConfig() { return config; }
     const Config& GetConfig() const { return config; }
 
   //public:
-  //  virtual const std::shared_ptr<Mesh>& CreateMesh(const std::string& name,
+  //  virtual Mesh& CreateMesh(const std::string& name,
   //    const std::pair<const Mesh::Subset*, uint32_t>& subsets,
-  //    const std::pair<const std::shared_ptr<View>*, uint32_t>& vtx_views = {},
-  //    const std::pair<const std::shared_ptr<View>*, uint32_t>& idx_views = {}
+  //    const std::pair<const ViewBinding*, uint32_t>& vtx_views = {},
+  //    const std::pair<const ViewBinding*, uint32_t>& idx_views = {}
   //  ) = 0;
   //  void VisitMesh(std::function<void(const std::shared_ptr<Mesh>&)> visitor) { for (const auto& mesh : meshes) visitor(mesh); }
   //  void DestroyMesh(const std::shared_ptr<Mesh>& mesh) { meshes.remove(mesh); }
 
   public:
-    void Initialize() override = 0;
     void Use() override = 0;
-    void Discard() override = 0;
 
   public:
     Batch(const std::string& name,
       Config& config,
       const std::pair<const Entity*, size_t>& entities,
       const std::pair<const Sampler*, size_t>& samplers = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views = {}
+      const std::pair<const ViewBinding*, size_t>& ub_views = {},
+      const std::pair<const ViewBinding*, size_t>& sb_views = {},
+      const std::pair<const ViewBinding*, size_t>& ri_views = {},
+      const std::pair<const ViewBinding*, size_t>& wi_views = {},
+      const std::pair<const ViewBinding*, size_t>& rb_views = {},
+      const std::pair<const ViewBinding*, size_t>& wb_views = {}
     );
     virtual ~Batch();
   };
 
-  typedef std::shared_ptr<Batch> SPtrBatch;
-  typedef std::weak_ptr<Batch> WPtrBatch;
-  typedef std::unique_ptr<Batch> UPtrBatch;
 }

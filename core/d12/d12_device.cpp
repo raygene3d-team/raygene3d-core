@@ -45,17 +45,11 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void D12Device::Initialize()
+  void D12Device::Open()
   {
-    if (device)
-    {
-      BLAST_DEBUG("Initializing existing Device: %s", name.c_str());
-      return;
-    }
+    BLAST_ASSERT(S_OK == CreateDXGIFactory2(0, IID_PPV_ARGS(factory.GetAddressOf())));
 
-    BLAST_ASSERT(S_OK == CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
-
-    BLAST_ASSERT(S_OK == factory->EnumAdapters(ordinal, &adapter));
+    BLAST_ASSERT(S_OK == factory->EnumAdapters(ordinal, adapter.GetAddressOf()));
 
     DXGI_ADAPTER_DESC adapter_desc;
     adapter->GetDesc(&adapter_desc);
@@ -66,7 +60,7 @@ namespace RayGene3D
 
     if (debug)
     {
-      if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&d3d12_debug))))
+      if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(d3d12_debug.GetAddressOf()))))
         d3d12_debug->EnableDebugLayer();
       else
       {
@@ -75,18 +69,18 @@ namespace RayGene3D
       }
     }
 
-    BLAST_ASSERT(S_OK == D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device)));
+    BLAST_ASSERT(S_OK == D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(device.GetAddressOf())));
 
 
     {
       D3D12_COMMAND_QUEUE_DESC queue_desc = {};
       queue_desc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
       queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-      BLAST_ASSERT(S_OK == device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&command_queue)));
+      BLAST_ASSERT(S_OK == device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(command_queue.GetAddressOf())));
 
-      BLAST_ASSERT(S_OK == device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&command_allocator)));
+      BLAST_ASSERT(S_OK == device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(command_allocator.GetAddressOf())));
 
-      BLAST_ASSERT(S_OK == device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, command_allocator, nullptr, IID_PPV_ARGS(&command_list)));
+      BLAST_ASSERT(S_OK == device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, command_allocator.Get(), nullptr, IID_PPV_ARGS(command_list.GetAddressOf())));
       BLAST_ASSERT(S_OK == command_list->Close());
 
       
@@ -106,15 +100,16 @@ namespace RayGene3D
         options.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED;
     }
 
-    BLAST_ASSERT(S_OK == device->CreateFence(fence_value, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
-    fence_event = CreateEvent(nullptr, false, false, nullptr);
+    BLAST_ASSERT(S_OK == device->CreateFence(fence_value, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence.GetAddressOf())));
+    fence_event.reset(CreateEvent(nullptr, false, false, nullptr));
+    BLAST_ASSERT(fence_event);
 
     {
       D3D12_DESCRIPTOR_HEAP_DESC sampler_heap_desc = {};
       sampler_heap_desc.NumDescriptors = sampler_limit;
       sampler_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
       sampler_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&sampler_heap_desc, IID_PPV_ARGS(&sampler_heap)));
+      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&sampler_heap_desc, IID_PPV_ARGS(sampler_heap.GetAddressOf())));
     }
 
     {
@@ -122,7 +117,7 @@ namespace RayGene3D
       general_heap_desc.NumDescriptors = general_limit;
       general_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
       general_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&general_heap_desc, IID_PPV_ARGS(&general_heap)));
+      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&general_heap_desc, IID_PPV_ARGS(general_heap.GetAddressOf())));
     }
 
     {
@@ -130,7 +125,7 @@ namespace RayGene3D
       rt_heap_desc.NumDescriptors = rt_limit;
       rt_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
       rt_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&rt_heap_desc, IID_PPV_ARGS(&rt_heap)));
+      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&rt_heap_desc, IID_PPV_ARGS(rt_heap.GetAddressOf())));
     }
 
     {
@@ -138,7 +133,7 @@ namespace RayGene3D
       ds_heap_desc.NumDescriptors = ds_limit;
       ds_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
       ds_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&ds_heap_desc, IID_PPV_ARGS(&ds_heap)));
+      BLAST_ASSERT(S_OK == device->CreateDescriptorHeap(&ds_heap_desc, IID_PPV_ARGS(ds_heap.GetAddressOf())));
     }
 
 
@@ -184,13 +179,13 @@ namespace RayGene3D
       //BLAST_ASSERT(S_OK == dxgi_adapter->GetParent(IID_PPV_ARGS(&dxgi_factory)));
 
       Microsoft::WRL::ComPtr<IDXGISwapChain> chain;
-      BLAST_ASSERT(S_OK == factory->CreateSwapChain(command_queue, &swapchain_desc, chain.GetAddressOf()));
-      BLAST_ASSERT(S_OK == chain->QueryInterface(IID_PPV_ARGS(&swapchain)));
+      BLAST_ASSERT(S_OK == factory->CreateSwapChain(command_queue.Get(), &swapchain_desc, chain.GetAddressOf()));
+      BLAST_ASSERT(S_OK == chain->QueryInterface(IID_PPV_ARGS(swapchain.GetAddressOf())));
 
       back_buffers.resize(swapchain_desc.BufferCount);
       for (size_t i = 0; i < back_buffers.size(); ++i)
       {
-        BLAST_ASSERT(S_OK == swapchain->GetBuffer(i, IID_PPV_ARGS(&back_buffers[i])));
+        BLAST_ASSERT(S_OK == swapchain->GetBuffer(i, IID_PPV_ARGS(back_buffers[i].GetAddressOf())));
       }
 
       //D3D12_COMMAND_QUEUE_DESC queue_desc = {};
@@ -237,7 +232,7 @@ namespace RayGene3D
         &resource_desc,
         D3D12_RESOURCE_STATE_COPY_SOURCE,
         nullptr,
-        IID_PPV_ARGS(&staging_buffer)));
+        IID_PPV_ARGS(staging_buffer.GetAddressOf())));
     }
 
     {
@@ -266,26 +261,23 @@ namespace RayGene3D
         &resource_desc,
         D3D12_RESOURCE_STATE_COMMON,
         nullptr,
-        IID_PPV_ARGS(&scratch_buffer)));
+        IID_PPV_ARGS(scratch_buffer.GetAddressOf())));
     }
 
-    //for (auto& resource : resources)
-    //{
-    //  if (resource) { resource->Initialize(); }
-    //}
-
-    //for (auto& pass : passes)
-    //{
-    //  if (pass) { pass->Initialize(); }
-    //}
   }
 
 
+  void D12Device::SubmitAndWait(ID3D12CommandList* commands)
+  {
+    command_queue->ExecuteCommandLists(1, &commands);
+    BLAST_ASSERT(WaitForIdle());
+  }
+
   bool D12Device::WaitForIdle()
   {
-    return SUCCEEDED(command_queue->Signal(fence, ++fence_value)) &&
-      SUCCEEDED(fence->SetEventOnCompletion(fence_value, fence_event)) &&
-      WaitForSingleObject(fence_event, INFINITE) == WAIT_OBJECT_0;
+    return SUCCEEDED(command_queue->Signal(fence.Get(), ++fence_value)) &&
+      SUCCEEDED(fence->SetEventOnCompletion(fence_value, fence_event.get())) &&
+      WaitForSingleObject(fence_event.get(), INFINITE) == WAIT_OBJECT_0;
   }
 
   bool D12Device::PrepareFrame(uint32_t width, uint32_t height)
@@ -293,14 +285,10 @@ namespace RayGene3D
     if (!width || !height) return false;
     if (width == extent_x && height == extent_y) return true;
     BLAST_ASSERT(WaitForIdle());
-    for (auto& buffer : back_buffers)
-    {
-      buffer->Release();
-      buffer = nullptr;
-    }
+    for (auto& buffer : back_buffers) buffer.Reset();
     BLAST_ASSERT(S_OK == swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
     for (UINT i = 0; i < back_buffers.size(); ++i)
-      BLAST_ASSERT(S_OK == swapchain->GetBuffer(i, IID_PPV_ARGS(&back_buffers[i])));
+      BLAST_ASSERT(S_OK == swapchain->GetBuffer(i, IID_PPV_ARGS(back_buffers[i].GetAddressOf())));
     DXGI_SWAP_CHAIN_DESC desc{};
     BLAST_ASSERT(S_OK == swapchain->GetDesc(&desc));
     extent_x = desc.BufferDesc.Width;
@@ -361,9 +349,9 @@ namespace RayGene3D
 
 
 
-    BLAST_ASSERT(S_OK == command_list->Reset(command_allocator, nullptr));
+    BLAST_ASSERT(S_OK == command_list->Reset(command_allocator.Get(), nullptr));
 
-    std::array<ID3D12DescriptorHeap*, 2> heaps = { general_heap, sampler_heap };
+    std::array<ID3D12DescriptorHeap*, 2> heaps = { general_heap.Get(), sampler_heap.Get() };
     command_list->SetDescriptorHeaps(heaps.size(), heaps.data());
 
     for (auto& pass : passes)
@@ -372,20 +360,21 @@ namespace RayGene3D
     }
 
     BLAST_ASSERT(S_OK == command_list->Close());
-    command_queue->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
+    ID3D12CommandList* commands = command_list.Get();
+    command_queue->ExecuteCommandLists(1, &commands);
 
-    BLAST_ASSERT(S_OK == command_queue->Signal(fence, ++fence_value));
+    BLAST_ASSERT(S_OK == command_queue->Signal(fence.Get(), ++fence_value));
 
 
     if (screen && !back_buffers.empty())
     {
-      BLAST_ASSERT(S_OK == command_queue->Wait(fence, fence_value));
+      BLAST_ASSERT(S_OK == command_queue->Wait(fence.Get(), fence_value));
 
-      BLAST_ASSERT(S_OK == command_list->Reset(command_allocator, nullptr));
+      BLAST_ASSERT(S_OK == command_list->Reset(command_allocator.Get(), nullptr));
 
-      const auto back_buffer = back_buffers[swapchain->GetCurrentBackBufferIndex()];
+      const auto back_buffer = back_buffers[swapchain->GetCurrentBackBufferIndex()].Get();
 
-      auto screen_buffer = reinterpret_cast<D12Resource*>(screen.get())->GetResource();
+      auto screen_buffer = reinterpret_cast<D12Resource*>(screen)->GetResource();
       
       {
         D3D12_RESOURCE_BARRIER barrier = {};
@@ -434,21 +423,21 @@ namespace RayGene3D
       }
 
       BLAST_ASSERT(S_OK == command_list->Close());
-      command_queue->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
+      command_queue->ExecuteCommandLists(1, &commands);
 
-      BLAST_ASSERT(S_OK == command_queue->Signal(fence, ++fence_value));
+      BLAST_ASSERT(S_OK == command_queue->Signal(fence.Get(), ++fence_value));
 
     }
 
-    BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event));
-    WaitForSingleObject(fence_event, INFINITE);
+    BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event.get()));
+    WaitForSingleObject(fence_event.get(), INFINITE);
 
     BLAST_ASSERT(S_OK == command_allocator->Reset());
 
     if (swapchain)
     {
       const auto result = swapchain->Present(0, allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
-      if (debug && device) LogD3DMessages<ID3D12InfoQueue, D3D12_MESSAGE>(device);
+      if (debug && device) LogD3DMessages<ID3D12InfoQueue, D3D12_MESSAGE>(device.Get());
       if (FAILED(result))
       {
         BLAST_ERROR("D3D error Present 0x%08x, device status 0x%08x", unsigned(result), unsigned(device->GetDeviceRemovedReason()));
@@ -458,134 +447,39 @@ namespace RayGene3D
     }
   }
 
-  void D12Device::Discard()
+  D12Device::~D12Device()
   {
     // Present queues work after the per-frame fence. Drain it before releasing DXGI buffers.
     if (command_queue && fence && fence_event && !WaitForIdle())
       BLAST_ERROR("D3D error waiting for the presentation queue at shutdown");
     passes.clear();
-    screen.reset();
+    screen = nullptr;
     resources.clear();
-    for (auto* buffer : back_buffers)
-      if (buffer) buffer->Release();
     back_buffers.clear();
-    if (fence_event)
-    {
-      CloseHandle(fence_event);
-      fence_event = nullptr;
-    }
 
-    if (sampler_heap)
-    {
-      sampler_heap->Release();
-      sampler_heap = nullptr;
-    }
+    // Release the device graph before DXGI reports live objects.
+    command_list.Reset();
+    command_allocator.Reset();
+    sampler_heap.Reset();
+    general_heap.Reset();
+    rt_heap.Reset();
+    ds_heap.Reset();
+    staging_buffer.Reset();
+    scratch_buffer.Reset();
+    swapchain.Reset();
+    command_queue.Reset();
+    fence.Reset();
+    if (debug && device) LogD3DMessages<ID3D12InfoQueue, D3D12_MESSAGE>(device.Get());
+    device.Reset();
+    d3d12_debug.Reset();
+    adapter.Reset();
+    factory.Reset();
 
-    if (general_heap)
-    {
-      general_heap->Release();
-      general_heap = nullptr;
-    }
-
-    if (rt_heap)
-    {
-      rt_heap->Release();
-      rt_heap = nullptr;
-    }
-
-    if (ds_heap)
-    {
-      ds_heap->Release();
-      ds_heap = nullptr;
-    }
-
-    if (screen_buffer)
-    {
-      screen_buffer->Release();
-      screen_buffer = nullptr;
-    }
-
-    if (staging_buffer)
-    {
-      staging_buffer->Release();
-      staging_buffer = nullptr;
-    }
-
-    if (scratch_buffer)
-    {
-      scratch_buffer->Release();
-      scratch_buffer = nullptr;
-    }
-
-    if (command_list)
-    {
-      command_list->Release();
-      command_list = nullptr;
-    }
-
-    if (command_allocator)
-    {
-      command_allocator->Release();
-      command_allocator = nullptr;
-    }
-
-    if (command_queue)
-    {
-      command_queue->Release();
-      command_queue = nullptr;
-    }
-
-    if (fence)
-    {
-      fence->Release();
-      fence = nullptr;
-    }
-
-    if (debug && device) LogD3DMessages<ID3D12InfoQueue, D3D12_MESSAGE>(device);
-    if (device)
-    {
-      device->Release();
-      device = nullptr;
-    }
-
-    if (d3d12_debug)
-    {
-      d3d12_debug->Release();
-      d3d12_debug = nullptr;
-    }
-    
-
-
-    if (swapchain)
-    {
-      swapchain->Release();
-      swapchain = nullptr;
-    }
-
-    if (adapter)
-    {
-      adapter->Release();
-      adapter = nullptr;
-    }
-
-    if (factory)
-    {
-      factory->Release();
-      factory = nullptr;
-    }
-
-
-    if (debug && SUCCEEDED(DXGIGetDebugInterface1(0, IID_PPV_ARGS(&dxgi_debug))))
+    Microsoft::WRL::ComPtr<IDXGIDebug> dxgi_debug;
+    if (debug && SUCCEEDED(DXGIGetDebugInterface1(0, IID_PPV_ARGS(dxgi_debug.GetAddressOf()))))
     {
       dxgi_debug->ReportLiveObjects(DXGI_DEBUG_ALL, DXGI_DEBUG_RLO_SUMMARY);
     }
-
-    if (dxgi_debug)
-    {
-      dxgi_debug->Release();
-      dxgi_debug = nullptr;
-    }
-
   }
 
 
@@ -752,13 +646,9 @@ namespace RayGene3D
   //{
   //}
 
-  D12Device::D12Device(const std::string& name)
-    : Device(name)
+  D12Device::D12Device(const std::string& name, const DeviceDesc& desc)
+    : Device(name, desc)
   {
   }
 
-  D12Device::~D12Device()
-  {
-    Discard();
-  }
 }

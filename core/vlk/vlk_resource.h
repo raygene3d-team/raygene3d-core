@@ -31,66 +31,46 @@ THE SOFTWARE.
 #include "../resource.h"
 #include "vlk_view.h"
 
-#ifdef __linux__
-#define VK_USE_PLATFORM_XLIB_KHR
-#elif _WIN32
-#define VK_USE_PLATFORM_WIN32_KHR
-#elif __APPLE__
-#define VK_USE_PLATFORM_METAL_EXT
-#endif
-#define VK_ENABLE_BETA_EXTENSIONS
-#include <vulkan/vulkan.h>
+#include "vlk_common.h"
 
 namespace RayGene3D
 {
   class VLKResource : public Resource
   {
-    bool discarded{ false };
   protected:
     //VkDeviceSize size{ 0 };
-    VkDeviceMemory memory{ nullptr };
-    VkBuffer buffer{ nullptr };
-    VkImage image{ nullptr };
+    VLKMemoryHandle memory;
+    VLKBufferHandle buffer;
+    VLKImageHandle image;
 
   public:
-    const std::shared_ptr<View>& CreateView(const std::string& name,
+    View& CreateView(const std::string& name,
       Usage usage, 
       const Range& levels_or_length = Range{ 0u, size_t(-1) },
       const Range& layers_or_stride = Range{ 0u, size_t(-1) },
       View::Bind bind = View::BIND_UNKNOWN) override
     {
-      // Rebuilding screen passes also requests views on persistent scene resources.
-      // Reuse identical, now unreferenced views instead of accumulating one set per resize.
-      for (const auto& view : views)
-      {
-        if (view.use_count() == 1 && view->GetName() == name &&
-            view->GetUsage() == usage && view->GetBind() == bind &&
-            view->GetLevelsOrLength().offset == levels_or_length.offset &&
-            view->GetLevelsOrLength().length == levels_or_length.length &&
-            view->GetLayersOrStride().offset == layers_or_stride.offset &&
-            view->GetLayersOrStride().length == layers_or_stride.length)
-          return view;
-      }
-      return views.emplace_back(new VLKView(name, *this, usage, levels_or_length, layers_or_stride, bind));
+      return GetOrCreateView<VLKView>(name, usage, levels_or_length, layers_or_stride, bind);
     }
 
   public:
-    VkBuffer GetBuffer() const { return buffer; }
-    VkImage GetImage() const { return image; }
+    VkBuffer GetBuffer() const { return buffer.get(); }
+    VkImage GetImage() const { return image.get(); }
 
   public:
     void Commit() override;
     void Retrieve() override;
-    void Blit(const std::shared_ptr<Resource>& resource) override;
+    void Blit(Resource& resource) override;
+
+  private:
+    void* MapNative() override;
+    void UnmapNative() noexcept override;
+
+  private:
+    void CreateStorage();
 
   public:
-    void* Map() override;
-    void Unmap() override;
-
-  public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     VLKResource(const std::string& name,

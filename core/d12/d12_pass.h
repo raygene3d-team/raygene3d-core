@@ -40,10 +40,9 @@ namespace RayGene3D
 
   class D12Pass : public Pass
   {
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     DXGI_FORMAT GetRTFormat(uint32_t index) const;
@@ -52,7 +51,7 @@ namespace RayGene3D
     uint32_t GetDSCount() const { return uint32_t(ds_attachments.size()); }
 
   public:
-    const std::shared_ptr<Config>& CreateConfig(const std::string& name,
+    Config& CreateConfig(const std::string& name,
       const std::string& source,
       Config::Compilation compilation,
       const std::pair<const std::pair<std::string, std::string>*, size_t>& defines,
@@ -61,9 +60,9 @@ namespace RayGene3D
       const Config::DSState& ds_state,
       const Config::OMState& om_state) override
     {
-      return configs.emplace_back(new D12Config(name, *this, source, compilation, defines, ia_state, rc_state, ds_state, om_state));
+      return *configs.emplace_back(std::make_unique<D12Config>(name, *this, source, compilation, defines, ia_state, rc_state, ds_state, om_state));
     }
-    const std::shared_ptr<Config>& CreateConfig(const std::string& name,
+    Config& CreateConfig(const std::string& name,
       const std::string& path,
       const std::string& file,
       Config::Compilation compilation,
@@ -73,7 +72,7 @@ namespace RayGene3D
       const Config::DSState& ds_state,
       const Config::OMState& om_state) override
     {
-      return configs.emplace_back(new D12Config(name, *this, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state));
+      return *configs.emplace_back(std::make_unique<D12Config>(name, *this, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state));
     }
 
   public:

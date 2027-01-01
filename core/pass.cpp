@@ -29,6 +29,7 @@ THE SOFTWARE.
 
 #include "pass.h"
 #include "resource.h"
+#include <stdexcept>
 
 namespace RayGene3D
 {
@@ -49,18 +50,20 @@ namespace RayGene3D
     , rt_attachments(rt_attachments.first, rt_attachments.first + rt_attachments.second)
     , ds_attachments(ds_attachments.first, ds_attachments.first + ds_attachments.second)
   {
-    const auto retain = [this](const auto& attachments) {
-      for (const auto& attachment : attachments)
-        if (attachment.view)
-          attachment_resources.push_back(attachment.view->GetResource().shared_from_this());
+    const auto validate = [&](const auto& attachments) {
+      for (const auto& item : attachments)
+        if (!item.view || &item.view->GetResource().GetDevice() != &device)
+          throw std::invalid_argument("Attachment requires a view on this device");
     };
-    retain(this->rt_attachments);
-    retain(this->ds_attachments);
+    validate(this->rt_attachments);
+    validate(this->ds_attachments);
+    for (const auto& item : this->rt_attachments) ++item.view->bindings;
+    for (const auto& item : this->ds_attachments) ++item.view->bindings;
   }
 
   Pass::~Pass()
   {
-    for (const auto& attachment : rt_attachments) if(attachment.view) attachment.view->GetResource().DestroyView(attachment.view);
-    for (const auto& attachment : ds_attachments) if(attachment.view) attachment.view->GetResource().DestroyView(attachment.view);
+    for (const auto& item : rt_attachments) if (item.view) --item.view->bindings;
+    for (const auto& item : ds_attachments) if (item.view) --item.view->bindings;
   }
 }

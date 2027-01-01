@@ -34,17 +34,19 @@ THE SOFTWARE.
 #include <dxgi.h>
 #include <d3d11_1.h>
 
+#include <wrl/client.h>
+
 namespace RayGene3D
 {
   class D11Config : public Config
   {
   protected:
-    ID3D11VertexShader* vert_shader{ nullptr };
-    ID3D11HullShader* tesc_shader{ nullptr };
-    ID3D11DomainShader* tese_shader{ nullptr };
-    ID3D11GeometryShader* geom_shader{ nullptr };
-    ID3D11PixelShader* frag_shader{ nullptr };
-    ID3D11ComputeShader* comp_shader{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> vert_shader;
+    Microsoft::WRL::ComPtr<ID3D11HullShader> tesc_shader;
+    Microsoft::WRL::ComPtr<ID3D11DomainShader> tese_shader;
+    Microsoft::WRL::ComPtr<ID3D11GeometryShader> geom_shader;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> frag_shader;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> comp_shader;
 
   //public:
   //  std::vector<char> CompileVSSource(const std::string& source) override;
@@ -55,12 +57,12 @@ namespace RayGene3D
   //  std::vector<char> CompileCSSource(const std::string& source) override;
 
   protected:
-    ID3D11InputLayout* input_layout{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> input_layout;
 
   protected:
-    ID3D11RasterizerState* raster_state{ nullptr };
-    ID3D11DepthStencilState* depth_state{ nullptr };
-    ID3D11BlendState* blend_state{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_state;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depth_state;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> blend_state;
 
   protected:
     std::vector<D3D11_VIEWPORT> vp_items;
@@ -75,24 +77,25 @@ namespace RayGene3D
     const std::vector<uint32_t>& GetStrides() const { return strides; }
 
   public:
-    const std::shared_ptr<Batch>& CreateBatch(const std::string& name,
+    Batch& CreateBatch(const std::string& name,
       const std::pair<const Batch::Entity*, size_t>& entities,
       const std::pair<const Batch::Sampler*, size_t>& samplers,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views
+      const std::pair<const ViewBinding*, size_t>& ub_views,
+      const std::pair<const ViewBinding*, size_t>& sb_views,
+      const std::pair<const ViewBinding*, size_t>& ri_views,
+      const std::pair<const ViewBinding*, size_t>& wi_views,
+      const std::pair<const ViewBinding*, size_t>& rb_views,
+      const std::pair<const ViewBinding*, size_t>& wb_views
     ) override
     {
-      return batches.emplace_back(new D11Batch(name, *this, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views));
+      return *batches.emplace_back(std::make_unique<D11Batch>(name, *this, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views));
     }
 
+  private:
+    void CompileShaders();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     D11Config(const std::string& name,

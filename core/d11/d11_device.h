@@ -35,54 +35,49 @@ THE SOFTWARE.
 #include <dxgi.h>
 #include <d3d11_1.h>
 
+#include <wrl/client.h>
+
 namespace RayGene3D
 {
   class D11Device : public Device
   {
   protected:
-    ID3D11Device* device{ nullptr };
-    ID3D11DeviceContext* context{ nullptr };
-    IDXGISwapChain* swapchain{ nullptr };
-    ID3D11Texture2D* backbuffer{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    Microsoft::WRL::ComPtr<IDXGISwapChain> swapchain;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> backbuffer;
 
   public:
-    void Update(std::pair<void*, size_t> src, std::pair<std::shared_ptr<Resource>, uint32_t> dst);
-    void Update(std::pair<std::shared_ptr<Resource>, uint32_t> src, std::pair<void*, size_t> dst);
-    void Copy(std::shared_ptr<Resource>& src, std::shared_ptr<Resource>& dst);
-    void Copy(std::pair<std::shared_ptr<Resource>, uint32_t> src, uint32_t offset_x, uint32_t offset_y, uint32_t offset_z,
-      std::pair<std::shared_ptr<Resource>, uint32_t> dst, uint32_t size_x, uint32_t size_y, uint32_t size_z);
-
-  public:
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::BufferDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D11Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D11Resource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex1DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D11Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D11Resource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex2DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D11Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D11Resource>(name, *this, desc, hint, interop));
     }
-    const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    Resource& CreateResource(const std::string& name,
       const Resource::Tex3DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) override
     {
-      return resources.emplace_back(new D11Resource(name, *this, desc, hint, interop));
+      return *resources.emplace_back(std::make_unique<D11Resource>(name, *this, desc, hint, interop));
     }
 
-    const std::shared_ptr<Pass>& CreatePass(const std::string& name,
+    Pass& CreatePass(const std::string& name,
       Pass::Type type,
       uint32_t size_x,
       uint32_t size_y,
@@ -90,22 +85,24 @@ namespace RayGene3D
       const std::pair<const Pass::RTAttachment*, size_t>& rt_attachments,
       const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments) override
     {
-      return passes.emplace_back(new D11Pass(name, *this, type, 
+      return *passes.emplace_back(std::make_unique<D11Pass>(name, *this, type,
         size_x, size_y, layers, rt_attachments, ds_attachments));
     }
 
   public:
-    ID3D11Device* GetDevice() const { return device; }
-    ID3D11DeviceContext* GetContext() const { return context; }
+    ID3D11Device* GetDevice() const { return device.Get(); }
+    ID3D11DeviceContext* GetContext() const { return context.Get(); }
 
   public:
     bool PrepareFrame(uint32_t width, uint32_t height) override;
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
+
+  private:
+    friend std::unique_ptr<Device> CreateD11Device(const std::string& name, const DeviceDesc& desc);
+    D11Device(const std::string& name, const DeviceDesc& desc);
+    void Open();
 
   public:
-    D11Device(const std::string& name);
     virtual ~D11Device();
   };
 }

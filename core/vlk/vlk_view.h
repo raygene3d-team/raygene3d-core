@@ -30,30 +30,23 @@ THE SOFTWARE.
 #pragma once
 #include "../view.h"
 
-#ifdef __linux__
-#define VK_USE_PLATFORM_XLIB_KHR
-#elif _WIN32
-#define VK_USE_PLATFORM_WIN32_KHR
-#elif __APPLE__
-#define VK_USE_PLATFORM_METAL_EXT
-#endif
-#define VK_ENABLE_BETA_EXTENSIONS
-#include <vulkan/vulkan.h>
+#include "vlk_common.h"
 
 namespace RayGene3D
 {
   class VLKView : public View
   {
   protected:
-    VkImageView view{ nullptr };
+    VLKImageViewHandle view;
 
   public:
-    VkImageView GetView() const { return view; }
+    VkImageView GetView() const { return view.get(); }
+
+  private:
+    void CreateNativeView();
 
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     VLKView(const std::string& name,

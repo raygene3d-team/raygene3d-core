@@ -29,11 +29,26 @@ THE SOFTWARE.
 
 
 #pragma once
+#include <source_location>
 #include "resource.h"
 #include "pass.h"
 
 namespace RayGene3D
 {
+  // The native window and display are borrowed for the lifetime of the device.
+  struct DeviceDesc
+  {
+    void* window{};
+    void* display{};
+    std::string path;
+    uint32_t extent_x{};
+    uint32_t extent_y{};
+    uint32_t ordinal{};
+    bool debug{};
+    bool allow_ray_tracing{ true };
+    bool allow_mesh_shaders{ true };
+  };
+
   class Device : public Usable
   {
   protected:
@@ -50,22 +65,20 @@ namespace RayGene3D
     std::string path;
     uint32_t extent_x{ 0 };
     uint32_t extent_y{ 0 };
-    std::shared_ptr<Resource> screen;
+    Resource* screen{};
 
   protected:
-    std::list<std::shared_ptr<Resource>> resources;
+    std::list<std::unique_ptr<Resource>> resources;
 
 
-    std::list<std::shared_ptr<Pass>> passes;
+    std::list<std::unique_ptr<Pass>> passes;
 
   public:
     //const void* GetHandle() const { return handle; }
     const std::string& GetName() const { return name; }
 
   public:
-    void SetOrdinal(uint32_t ordinal) { this->ordinal = ordinal; }
     uint32_t GetOrdinal() const { return ordinal; }
-    void SetDebug(bool debug) { this->debug = debug; }
     uint64_t GetPresentedFrames() const { return presented_frames; }
     bool GetDebug() const { return debug; }
 
@@ -74,90 +87,78 @@ namespace RayGene3D
     virtual bool GetMeshShaderSupported() const { return false; }
 
   public:
-    void SetWindow(void* window) { this->window = window; }
-    void SetDisplay(void* display) { this->display = display; }
-
-  public:
-    void SetPath(const std::string& path) { this->path = path; }
     const std::string& GetPath() const { return path; }
-    void SetExtentX(uint32_t extent_x) { this->extent_x = extent_x; }
     uint32_t GetExtentX() const { return extent_x; }
-    void SetExtentY(uint32_t extent_y) { this->extent_y = extent_y; }
     uint32_t GetExtentY() const { return extent_y; }
     // Backends with a resizable surface update their drawable extent before rendering.
     virtual bool PrepareFrame(uint32_t, uint32_t) { return true; }
-    void SetScreen(const std::shared_ptr<Resource>& screen) { this->screen = screen; }
-    const std::shared_ptr<Resource>& GetScreen() const { return screen; }
+    void SetScreen(Resource& resource);
+    Resource& GetScreen() const;
 
   public:
-    virtual const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    // For synchronous broker setup that only appends to the two registries.
+    // If construction throws, its destructor cannot unregister earlier creations.
+    class RegistrationGuard
+    {
+      Device& device;
+      Resource* const previous_screen;
+      const size_t pass_count;
+      const size_t resource_count;
+      const int exceptions;
+
+    public:
+      explicit RegistrationGuard(Device& device) noexcept;
+      RegistrationGuard(const RegistrationGuard&) = delete;
+      ~RegistrationGuard() noexcept;
+    };
+
+    virtual Resource& CreateResource(const std::string& name,
       const Resource::BufferDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) = 0;
-    virtual const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    virtual Resource& CreateResource(const std::string& name,
       const Resource::Tex1DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) = 0;
-    virtual const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    virtual Resource& CreateResource(const std::string& name,
       const Resource::Tex2DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) = 0;
-    virtual const std::shared_ptr<Resource>& CreateResource(const std::string& name,
+    virtual Resource& CreateResource(const std::string& name,
       const Resource::Tex3DDesc& desc,
       Resource::Hint hint = Resource::HINT_UNKNOWN,
       std::pair<const uint8_t*, size_t> interop = {}) = 0;
-    void VisitResource(std::function<bool(const std::shared_ptr<Resource>&)> visitor) const
+    void VisitResource(std::function<bool(Resource&)> visitor) const
     {
-      for (const auto& resource : resources) if (visitor(resource)) return;
+      for (const auto& resource : resources) if (visitor(*resource)) return;
     }
-    bool ObtainResource(const std::string& name, std::shared_ptr<Resource>& resource) const
-    {
-      const auto it = std::find_if(resources.begin(), resources.end(),
-        [name](const std::shared_ptr<Resource>& resource) { return name.compare(resource->GetName()) == 0; });
-      resource = it == resources.end() ? nullptr : *it;
+    Resource& ObtainResource(const std::string& name) const;
+    bool DestroyResource(Resource& resource,
+      std::source_location caller = std::source_location::current()) noexcept;
 
-      return resource != nullptr;
-    }
-    void DestroyResource(const std::shared_ptr<Resource>& resource)
-    { 
-      if(resource) resources.remove(resource);
-    }
-
-    virtual const std::shared_ptr<Pass>& CreatePass(const std::string& name,
+    virtual Pass& CreatePass(const std::string& name,
       Pass::Type type,
       uint32_t size_x,
       uint32_t size_y,
       size_t layers,
       const std::pair<const Pass::RTAttachment*, size_t>& rt_attachments,
       const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments) = 0;
-    void VisitPass(std::function<bool(const std::shared_ptr<Pass>&)> visitor)
-    { 
-      for (const auto& pass : passes) if (visitor(pass)) return;
-    }
-    bool ObtainPass(const std::string& name, std::shared_ptr<Pass>& pass) const
+    void VisitPass(std::function<bool(Pass&)> visitor) const
     {
-      const auto it = std::find_if(passes.begin(), passes.end(),
-        [name](const std::shared_ptr<Pass>& pass) { return name.compare(pass->GetName()) == 0; });
-      pass = it == passes.end() ? nullptr : *it;
-
-      return pass != nullptr;
+      for (const auto& pass : passes) if (visitor(*pass)) return;
     }
-    void DestroyPass(const std::shared_ptr<Pass>& pass) 
-    { 
-      if(pass) passes.remove(pass);
+    Pass& ObtainPass(const std::string& name) const;
+    void DestroyPass(Pass& pass)
+    {
+      std::erase_if(passes, [target = &pass](const auto& item) { return item.get() == target; });
     }
 
   public:
-    void Initialize() override = 0;
     void Use() override = 0;
-    void Discard() override = 0;
 
   public:
-    Device(const std::string& name);
+    Device(const std::string& name, const DeviceDesc& desc);
     virtual ~Device();
   };
 
-  typedef std::shared_ptr<Device> SPtrDevice;
-  typedef std::weak_ptr<Device> WPtrDevice;
-  typedef std::unique_ptr<Device> UPtrDevice;
 }

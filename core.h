@@ -50,33 +50,18 @@ namespace RayGene3D
   protected:
     std::unique_ptr<Device> device;
 
-  protected:
-    std::list<std::weak_ptr<View>> views;
-
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
-    const std::unique_ptr<Device>& GetDevice() { return device; }
+    Device& GetDevice() const { return *device; }
 
   public:
     DeviceType GetType() const { return type; }
     static DeviceType ResolveDeviceType(const std::string& api);
 
   public:
-    void AddView(const std::shared_ptr<View>& view) { views.push_back(view); }
-    void VisitView(std::function<void(const std::shared_ptr<View>&)> visitor)
-    {
-      views.remove_if([](const auto& view) { return view.expired(); });
-      for (const auto& view : views)
-        if (auto live = view.lock()) visitor(live);
-    }
-    //void RemoveView(const std::shared_ptr<View>& view) { views.remove(view); }
-
-  public:
-    Core(DeviceType type);
+    Core(DeviceType type, const DeviceDesc& desc);
     virtual ~Core();
   };
 }

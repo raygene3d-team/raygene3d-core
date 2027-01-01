@@ -43,6 +43,8 @@ THE SOFTWARE.
 #include <string>
 #include <vector>
 
+#include "../../../raygene3d-wrap/handle.h"
+
 namespace RayGene3D
 {
   namespace
@@ -81,10 +83,11 @@ namespace RayGene3D
       const auto parent = std::filesystem::path(path).parent_path();
       if (!parent.empty()) std::filesystem::create_directories(parent);
 
-      FILE* file = std::fopen(path.c_str(), "wb");
+      using FileHandle = UniqueHandle<FILE*, std::fclose>;
+      FileHandle file(std::fopen(path.c_str(), "wb"));
       if (!file) return false;
 
-      std::fwrite(header, 1, sizeof(header), file);
+      if (std::fwrite(header, 1, sizeof(header), file.get()) != sizeof(header)) return false;
       std::vector<uint8_t> row(row_size, 0u);
       for (uint32_t y = height; y-- > 0;)
       {
@@ -95,10 +98,9 @@ namespace RayGene3D
           row[x * 3 + 1] = px[1];
           row[x * 3 + 2] = px[0];
         }
-        std::fwrite(row.data(), 1, row.size(), file);
+        if (std::fwrite(row.data(), 1, row.size(), file.get()) != row.size()) return false;
       }
-      std::fclose(file);
-      return true;
+      return std::fclose(file.release()) == 0;
     }
 
     // Reads a 2D texture back to the CPU (blit to a shared buffer, then wait) and writes it as BMP.
@@ -119,7 +121,6 @@ namespace RayGene3D
       }
 
       const size_t bytes_per_row = size_t(width) * 4u;
-      // newBufferWithLength returns +1; released once the readback below is complete.
       id<MTLBuffer> staging = [mtl_device newBufferWithLength:bytes_per_row * height options:MTLResourceStorageModeShared];
 
       id<MTLCommandBuffer> mtl_command_buffer = [mtl_queue commandBuffer];
@@ -178,7 +179,6 @@ namespace RayGene3D
         if (rgb[0] | rgb[1] | rgb[2]) ++nonzero;
       }
 
-      [staging release];
       const bool written = WriteBMP(path, width, height, pixels);
       BLAST_LOG("Dump [%s] %ux%u: nonzero pixels %zu of %zu, max channel %u -> %s%s",
         path.c_str(), width, height, nonzero, size_t(width) * height, unsigned(max_value),
@@ -186,19 +186,18 @@ namespace RayGene3D
     }
   }
 
-  void MTLDevice::Initialize()
+  void MTLDevice::Open()
   {
     // window is the CAMetalLayer created in main.cpp (Apple branch).
     layer = window;
 
-    // MTLCreateSystemDefaultDevice and newCommandQueue return +1, so assignment takes ownership.
     device = MTLCreateSystemDefaultDevice();
     BLAST_ASSERT(device != nil);
 
     queue = [device newCommandQueue];
     BLAST_ASSERT(queue != nil);
 
-    CAMetalLayer* metal_layer = (CAMetalLayer*)layer;
+    CAMetalLayer* metal_layer = (__bridge CAMetalLayer*)layer;
     metal_layer.device = device;
     metal_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     metal_layer.framebufferOnly = NO;
@@ -240,7 +239,7 @@ namespace RayGene3D
     if (drain.status != MTLCommandBufferStatusCompleted)
       throw std::runtime_error("Failed to drain Metal queue before resize");
 
-    CAMetalLayer* metal_layer = (CAMetalLayer*)layer;
+    CAMetalLayer* metal_layer = (__bridge CAMetalLayer*)layer;
     metal_layer.drawableSize = CGSizeMake(width, height);
     extent_x = width;
     extent_y = height;
@@ -249,7 +248,34 @@ namespace RayGene3D
 
   void MTLDevice::Use()
   {
-    CAMetalLayer* metal_layer = (CAMetalLayer*)layer;
+    @autoreleasepool
+    {
+      struct FrameScope
+      {
+        id<MTLCommandBuffer> __strong& active;
+        ~FrameScope() { active = nil; }
+      } frame{ command_buffer };
+      RenderFrame();
+    }
+  }
+
+  void MTLDevice::RenderFrame()
+  {
+    CAMetalLayer* metal_layer = (__bridge CAMetalLayer*)layer;
+
+    // The shared manager may already be capturing for the host or Xcode.
+    struct CaptureScope
+    {
+      MTLCaptureManager* manager = nil;
+
+      void Stop() noexcept
+      {
+        if (manager.isCapturing) [manager stopCapture];
+        manager = nil;
+      }
+
+      ~CaptureScope() { Stop(); }
+    } capture;
 
     // Debug: RAYGENE_CAPTURE_FRAME=<n> records frame n as a GPU trace into ./capture/frame_<n>.gputrace.
     // Open the bundle in Xcode to inspect passes, resources and shaders.
@@ -264,7 +290,11 @@ namespace RayGene3D
       NSFileManager* file_manager = [NSFileManager defaultManager];
       [file_manager createDirectoryAtPath:@"./capture" withIntermediateDirectories:YES attributes:nil error:nil];
 
-      if (![manager supportsDestination:MTLCaptureDestinationGPUTraceDocument])
+      if (manager.isCapturing)
+      {
+        BLAST_WARN("Metal GPU trace skipped because another capture is active");
+      }
+      else if (![manager supportsDestination:MTLCaptureDestinationGPUTraceDocument])
       {
         BLAST_WARN("Metal GPU trace capture unsupported (set MTL_CAPTURE_ENABLED=1 outside Xcode)");
       }
@@ -281,21 +311,20 @@ namespace RayGene3D
 
         NSError* error = nil;
         const BOOL started = [manager startCaptureWithDescriptor:descriptor error:&error];
-        [descriptor release];
         if (!started)
         {
           BLAST_ERROR("Metal GPU trace start failed: %s", [[error localizedDescription] UTF8String]);
         }
         else
         {
+          capture.manager = manager;
           BLAST_LOG("Metal GPU trace capturing frame %llu -> %s", (unsigned long long)frame_index, [path UTF8String]);
         }
       }
     }
 
     // One command buffer per frame: passes encode into it, then the screen is blitted to the drawable.
-    // commandBuffer is autoreleased, so retain it for the duration of this frame.
-    command_buffer = [[queue commandBuffer] retain];
+    command_buffer = [queue commandBuffer];
     id<MTLCommandBuffer> mtl_command_buffer = command_buffer;
 
     for (auto& pass : passes)
@@ -309,7 +338,7 @@ namespace RayGene3D
       drawable.texture.height == extent_y;
     if (present)
     {
-      id<MTLTexture> src = reinterpret_cast<MTLResource*>(screen.get())->GetNative();
+      id<MTLTexture> src = reinterpret_cast<MTLResource*>(screen)->GetNative();
       id<MTLBlitCommandEncoder> blit = [mtl_command_buffer blitCommandEncoder];
       [blit copyFromTexture:src
                 sourceSlice:0
@@ -339,11 +368,8 @@ namespace RayGene3D
     }];
 
     [mtl_command_buffer commit];
+    capture.Stop();
     if (present) ++presented_frames;
-    if ([MTLCaptureManager sharedCaptureManager].isCapturing)
-    {
-      [[MTLCaptureManager sharedCaptureManager] stopCapture];
-    }
     // Debug: RAYGENE_DUMP_FRAME=<n> dumps all 2D textures and the backbuffer after frame n into ./dump/frame_<n>/.
     const char* dump_env = std::getenv("RAYGENE_DUMP_FRAME");
     if (dump_env && frame_index == std::strtoull(dump_env, nullptr, 10))
@@ -362,39 +388,23 @@ namespace RayGene3D
 
       if (screen)
       {
-        id<MTLTexture> texture = reinterpret_cast<MTLResource*>(screen.get())->GetNative();
+        id<MTLTexture> texture = reinterpret_cast<MTLResource*>(screen)->GetNative();
         DumpTexture(device, queue, texture, dir + "backbuffer.bmp");
       }
     }
-    // The frame's command buffer is retained above; release it now that the frame is submitted.
-    [command_buffer release];
-    command_buffer = nil;
     ++frame_index;
-  }
-
-  void MTLDevice::Discard()
-  {
-    passes.clear();
-    resources.clear();
-    screen.reset();
-
-    [command_buffer release];
-    command_buffer = nil;
-    [queue release];
-    queue = nil;
-    [device release];
-    device = nil;
-
-    layer = nullptr;
-  }
-
-  MTLDevice::MTLDevice(const std::string& name)
-    : Device(name)
-  {
   }
 
   MTLDevice::~MTLDevice()
   {
-    MTLDevice::Discard();
+    passes.clear();
+    resources.clear();
+    screen = nullptr;
   }
+
+  MTLDevice::MTLDevice(const std::string& name, const DeviceDesc& desc)
+    : Device(name, desc)
+  {
+  }
+
 }

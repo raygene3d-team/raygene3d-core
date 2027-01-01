@@ -32,6 +32,7 @@ THE SOFTWARE.
 #include "d12_config.h"
 #include "d12_pass.h"
 #include "d12_device.h"
+#include <wrl/client.h>
 #include "d12_resource.h"
 #include "d12_view.h"
 
@@ -40,7 +41,7 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void D12Batch::Initialize()
+  void D12Batch::PrepareBindings()
   {
     auto config = reinterpret_cast<D12Config*>(&this->GetConfig());
     auto pass = reinterpret_cast<D12Pass*>(&config->GetPass());
@@ -105,20 +106,16 @@ namespace RayGene3D
 
     if (pass->GetType() == Pass::TYPE_TRACING && device->GetRayTracingSupported())
     {
-      ID3D12GraphicsCommandList7* command_list = nullptr;
+      Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7> command_list;
       BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-        device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(&command_list)));
+        device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(command_list.GetAddressOf())));
       BLAST_ASSERT(S_OK == command_list->Close());
 
-      size_t fence_value = 0;
-      ID3D12Fence* fence = nullptr;
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateFence(fence_value, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
-      HANDLE fence_event = CreateEvent(nullptr, false, false, nullptr);
 
       {
         BLAST_ASSERT(S_OK == command_list->Reset(device->GetCommandAllocator(), nullptr));
 
-        blas_items.resize(entities.size(), nullptr);
+        blas_items.resize(entities.size());
         for (auto i = 0ull; i < entities.size(); ++i)
         {
           const auto& entity = entities[i];
@@ -179,7 +176,7 @@ namespace RayGene3D
             heap_prop.VisibleNodeMask = 0;
 
             BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE,
-              &resource_desc, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, nullptr, IID_PPV_ARGS(&blas_items[i])));
+              &resource_desc, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, nullptr, IID_PPV_ARGS(blas_items[i].GetAddressOf())));
           }
 
           as_desc.DestAccelerationStructureData = blas_items[i]->GetGPUVirtualAddress();
@@ -189,7 +186,7 @@ namespace RayGene3D
 
           D3D12_RESOURCE_BARRIER barrier = {};
           barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-          barrier.UAV.pResource = blas_items[i];
+          barrier.UAV.pResource = blas_items[i].Get();
           command_list->ResourceBarrier(1, &barrier);
         }
 
@@ -215,7 +212,7 @@ namespace RayGene3D
           heap_prop.VisibleNodeMask = 0;
 
           BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE,
-            &resource_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&instances_item)));
+            &resource_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(instances_item.GetAddressOf())));
         }
 
         D3D12_RAYTRACING_INSTANCE_DESC* instance_descs = nullptr;
@@ -263,7 +260,7 @@ namespace RayGene3D
           heap_prop.VisibleNodeMask = 0;
 
           BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE,
-            &resource_desc, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, nullptr, IID_PPV_ARGS(&tlas_item)));
+            &resource_desc, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, nullptr, IID_PPV_ARGS(tlas_item.GetAddressOf())));
         }
 
         as_desc.DestAccelerationStructureData = tlas_item->GetGPUVirtualAddress();
@@ -273,20 +270,12 @@ namespace RayGene3D
 
         D3D12_RESOURCE_BARRIER barrier = {};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-        barrier.UAV.pResource = tlas_item;
+        barrier.UAV.pResource = tlas_item.Get();
         command_list->ResourceBarrier(1, &barrier);
 
         BLAST_ASSERT(S_OK == command_list->Close());
-        device->GetCommandQueue()->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
-
-        ++fence_value;
-        BLAST_ASSERT(S_OK == device->GetCommandQueue()->Signal(fence, fence_value));
-        BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event));
-        WaitForSingleObject(fence_event, INFINITE);
+        device->SubmitAndWait(command_list.Get());
       }
-      command_list->Release();
-      fence->Release();
-      CloseHandle(fence_event);
 
       D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
       srv_desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
@@ -294,7 +283,8 @@ namespace RayGene3D
       srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
       srv_desc.RaytracingAccelerationStructure.Location = tlas_item->GetGPUVirtualAddress();
 
-      tlas_slot = device->ObtainGeneralSlot(); const auto handle = device->GetGeneralHandle(tlas_slot);
+      device->ObtainGeneralSlot(tlas_slot);
+      const auto handle = device->GetGeneralHandle(tlas_slot.GetIndex());
       device->GetDevice()->CreateShaderResourceView(nullptr, &srv_desc, handle.cpu);
       
 
@@ -352,11 +342,11 @@ namespace RayGene3D
       }
     }
 
-    if (tlas_slot != uint32_t(-1))
+    if (tlas_slot)
     {
       size_t offset = rr_items.size();
       rr_items.resize(offset + 1);
-      rr_items[offset] = device->GetGeneralHandle(tlas_slot, true).gpu;
+      rr_items[offset] = device->GetGeneralHandle(tlas_slot.GetIndex(), true).gpu;
     }
 
     const auto wr_count = wb_views.size() + wi_views.size();
@@ -444,21 +434,19 @@ namespace RayGene3D
       D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
       D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
 
-    ID3DBlob* signature{ nullptr };
-    ID3DBlob* errors{ nullptr };
-    BLAST_ASSERT(S_OK == D3D12SerializeRootSignature(&signature_desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &signature, &errors));
+    Microsoft::WRL::ComPtr<ID3DBlob> signature;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+    BLAST_ASSERT(S_OK == D3D12SerializeRootSignature(&signature_desc, D3D_ROOT_SIGNATURE_VERSION_1_0, signature.GetAddressOf(), errors.GetAddressOf()));
 
     if (errors)
     {
       BLAST_LOG("signature serialization output: \n%s", reinterpret_cast<char*>(errors->GetBufferPointer()));
-      errors->Release();
     }
 
     if (signature)
     {
       BLAST_ASSERT(S_OK == device->GetDevice()->CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
-        IID_PPV_ARGS(&root_signature)));
-      signature->Release();
+        IID_PPV_ARGS(root_signature.GetAddressOf())));
     }
 
     switch (pass->GetType())
@@ -469,7 +457,7 @@ namespace RayGene3D
       {
         MSPipelineStateStream state_stream = {};
 
-        state_stream.root_signature = root_signature;
+        state_stream.root_signature = root_signature.Get();
         state_stream.as_bytecode = config->GetTaskBytecode();
         state_stream.ms_bytecode = config->GetMeshBytecode();
         state_stream.ps_bytecode = config->GetPSBytecode();
@@ -499,12 +487,12 @@ namespace RayGene3D
         stream_desc.SizeInBytes = sizeof(state_stream);
         stream_desc.pPipelineStateSubobjectStream = &state_stream;
 
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreatePipelineState(&stream_desc, IID_PPV_ARGS(&pipeline_state)));
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreatePipelineState(&stream_desc, IID_PPV_ARGS(pipeline_state.GetAddressOf())));
       }
       else
       {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC pso_desc = {};
-        pso_desc.pRootSignature = root_signature;
+        pso_desc.pRootSignature = root_signature.Get();
         pso_desc.VS = config->GetVSBytecode();
         pso_desc.PS = config->GetPSBytecode();
         pso_desc.HS = config->GetHSBytecode();
@@ -531,7 +519,7 @@ namespace RayGene3D
         pso_desc.SampleDesc = { 1, 0 };
         pso_desc.NodeMask = 0;
         pso_desc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateGraphicsPipelineState(&pso_desc, IID_PPV_ARGS(&pipeline_state)));
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateGraphicsPipelineState(&pso_desc, IID_PPV_ARGS(pipeline_state.GetAddressOf())));
       }
 
       {
@@ -543,18 +531,18 @@ namespace RayGene3D
         signature_desc.NumArgumentDescs = 1;
         signature_desc.pArgumentDescs = &argument_desc;
 
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandSignature(&signature_desc, nullptr, IID_PPV_ARGS(&command_signature)));
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandSignature(&signature_desc, nullptr, IID_PPV_ARGS(command_signature.GetAddressOf())));
       }
     } break;
     case Pass::TYPE_COMPUTE:
     {
       {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso_desc = {};
-        pso_desc.pRootSignature = root_signature;
+        pso_desc.pRootSignature = root_signature.Get();
         pso_desc.CS = config->GetCSBytecode();
         pso_desc.NodeMask = 0;
         pso_desc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&pipeline_state)));
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(pipeline_state.GetAddressOf())));
 
         //D3D12_PIPELINE_STATE_STREAM_DESC state_desc = {};
         //device->GetDevice()->CreatePipelineState(&state_desc, IID_PPV_ARGS(&pipeline_state));
@@ -569,7 +557,7 @@ namespace RayGene3D
         signature_desc.NumArgumentDescs = 1;
         signature_desc.pArgumentDescs = &argument_desc;
 
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandSignature(&signature_desc, nullptr, IID_PPV_ARGS(&command_signature)));
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandSignature(&signature_desc, nullptr, IID_PPV_ARGS(command_signature.GetAddressOf())));
       }
     } break;
 
@@ -580,11 +568,11 @@ namespace RayGene3D
         std::vector<D3D12_STATE_SUBOBJECT> state_subobjects;
 
         D3D12_GLOBAL_ROOT_SIGNATURE global_root_signature = {};
-        global_root_signature.pGlobalRootSignature = root_signature;
+        global_root_signature.pGlobalRootSignature = root_signature.Get();
         state_subobjects.push_back({ D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE, (const void*)&global_root_signature });
 
         //D3D12_LOCAL_ROOT_SIGNATURE local_root_signature = {};
-        //local_root_signature.pLocalRootSignature = root_signature;
+        //local_root_signature.pLocalRootSignature = root_signature.Get();
         //state_subobjects.push_back({ D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE, (const void*)&local_root_signature });
 
         D3D12_EXPORT_DESC rgen_export_desc = { rgen_name, nullptr, D3D12_EXPORT_FLAG_NONE };
@@ -664,7 +652,7 @@ namespace RayGene3D
         state_desc.Type = D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE;
         state_desc.pSubobjects = state_subobjects.data();
         state_desc.NumSubobjects = state_subobjects.size();
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateStateObject(&state_desc, IID_PPV_ARGS(&state_object)));
+        BLAST_ASSERT(S_OK == device->GetDevice()->CreateStateObject(&state_desc, IID_PPV_ARGS(state_object.GetAddressOf())));
       }
 
       {
@@ -696,11 +684,11 @@ namespace RayGene3D
           resource_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
 
           BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommittedResource(&heap_properties, D3D12_HEAP_FLAG_NONE,
-            &resource_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&table_buffer)));
+            &resource_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(table_buffer.GetAddressOf())));
         }
 
-        ID3D12StateObjectProperties* so_properties;
-        BLAST_ASSERT(S_OK == state_object->QueryInterface(IID_PPV_ARGS(&so_properties)));
+        Microsoft::WRL::ComPtr<ID3D12StateObjectProperties> so_properties;
+        BLAST_ASSERT(S_OK == state_object->QueryInterface(IID_PPV_ARGS(so_properties.GetAddressOf())));
 
         uint8_t* mapped = nullptr;
         BLAST_ASSERT(S_OK == table_buffer->Map(0, nullptr, (void**)&mapped));
@@ -747,8 +735,6 @@ namespace RayGene3D
         }
         table_buffer->Unmap(0, nullptr);
 
-        so_properties->Release();
-
         rgen_region = { table_buffer->GetGPUVirtualAddress() + entry_size * 0, entry_size };
         miss_region = { table_buffer->GetGPUVirtualAddress() + entry_size * 1, entry_size, entry_size };
         xhit_region = { table_buffer->GetGPUVirtualAddress() + entry_size * 2, entry_size, entry_size };
@@ -768,8 +754,8 @@ namespace RayGene3D
 
     if (pass->GetType() == Pass::TYPE_GRAPHIC)
     {
-      device->GetCommandList()->SetPipelineState(pipeline_state);
-      device->GetCommandList()->SetGraphicsRootSignature(root_signature);
+      device->GetCommandList()->SetPipelineState(pipeline_state.Get());
+      device->GetCommandList()->SetGraphicsRootSignature(root_signature.Get());
 
       auto parameter_offset = 0ull;
 
@@ -880,7 +866,7 @@ namespace RayGene3D
               //const auto aa_draws = 1u;
               //const auto aa_offset = chunk.arg_view->GetLevelsOrLength().offset;
               device->GetCommandList()->ExecuteIndirect(
-                command_signature,
+                command_signature.Get(),
                 1,
                 aa_buffer,
                 0,
@@ -905,8 +891,8 @@ namespace RayGene3D
 
     if (pass->GetType() == Pass::TYPE_COMPUTE)
     {
-      device->GetCommandList()->SetPipelineState(pipeline_state);
-      device->GetCommandList()->SetComputeRootSignature(root_signature);
+      device->GetCommandList()->SetPipelineState(pipeline_state.Get());
+      device->GetCommandList()->SetComputeRootSignature(root_signature.Get());
 
       auto parameter_offset = 0ull;
 
@@ -966,7 +952,7 @@ namespace RayGene3D
           //const auto aa_offset = entity.arg_view->GetLevelsOrLength().offset;
 
           device->GetCommandList()->ExecuteIndirect(
-            command_signature,
+            command_signature.Get(),
             1,
             aa_buffer,
             0,
@@ -985,7 +971,7 @@ namespace RayGene3D
 
     if (pass->GetType() == Pass::TYPE_TRACING && device->GetRayTracingSupported())
     {
-      device->GetCommandList()->SetComputeRootSignature(root_signature);
+      device->GetCommandList()->SetComputeRootSignature(root_signature.Get());
 
       auto parameter_offset = 0ull;
 
@@ -1030,64 +1016,8 @@ namespace RayGene3D
       dispatch_desc.Height = extent_y;
       dispatch_desc.Depth = extent_z;
 
-      device->GetCommandList()->SetPipelineState1(state_object);
+      device->GetCommandList()->SetPipelineState1(state_object.Get());
       device->GetCommandList()->DispatchRays(&dispatch_desc);
-    }
-  }
-
-  void D12Batch::Discard()
-  {
-    if (tlas_item)
-    {
-      tlas_item->Release();
-      tlas_item = nullptr;
-    }
-
-    if (tlas_slot != uint32_t(-1))
-    {
-      auto config = reinterpret_cast<D12Config*>(&this->GetConfig());
-      auto pass = reinterpret_cast<D12Pass*>(&config->GetPass());
-      auto device = reinterpret_cast<D12Device*>(&pass->GetDevice());
-
-      device->DropGeneralSlot(tlas_slot);
-    }
-
-    for (auto& blas_item : blas_items)
-    {
-      blas_item->Release();
-      blas_item = nullptr;
-    }
-    blas_items.clear();
-
-    if (instances_item)
-    {
-      instances_item->Release();
-      instances_item = nullptr;
-    }
-
-    if (table_buffer)
-    {
-      table_buffer->Release();
-      table_buffer = nullptr;
-    }
-
-    if (root_signature)
-    {
-      root_signature->Release();
-      root_signature = nullptr;
-    }
-
-    if (pipeline_state)
-    {
-      pipeline_state->Release();
-      pipeline_state = nullptr;
-    }
-
-
-    if (command_signature)
-    {
-      command_signature->Release();
-      command_signature = nullptr;
     }
   }
 
@@ -1095,20 +1025,17 @@ namespace RayGene3D
     Config& config,
     const std::pair<const Entity*, size_t>& entities,
     const std::pair<const Sampler*, size_t>& samplers,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wb_views
+    const std::pair<const ViewBinding*, size_t>& ub_views,
+    const std::pair<const ViewBinding*, size_t>& sb_views,
+    const std::pair<const ViewBinding*, size_t>& ri_views,
+    const std::pair<const ViewBinding*, size_t>& wi_views,
+    const std::pair<const ViewBinding*, size_t>& rb_views,
+    const std::pair<const ViewBinding*, size_t>& wb_views
   )
     : Batch(name, config, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views)
   {
-    D12Batch::Initialize();
+    PrepareBindings();
   }
 
-  D12Batch::~D12Batch()
-  {
-    D12Batch::Discard();
-  }
+  D12Batch::~D12Batch() = default;
 }

@@ -29,7 +29,6 @@ THE SOFTWARE.
 
 #include "vlk_config.h"
 #include "vlk_device.h"
-#include "vlk_fault.h"
 
 #include <dxc/dxcapi.h>
 #include <filesystem>
@@ -251,7 +250,7 @@ namespace RayGene3D
     bytecode.assign(data, data + object->GetBufferSize());
   }
 
-  void VLKConfig::Initialize()
+  void VLKConfig::CompileShaders()
   {
     auto pass = reinterpret_cast<VLKPass*>(&this->GetPass());
     auto device = reinterpret_cast<VLKDevice*>(&pass->GetDevice());
@@ -297,9 +296,9 @@ namespace RayGene3D
         create_info.pCode = reinterpret_cast<const uint32_t*>(bytecode.data());
 
         const auto label = name + "." + stage;
-        VkShaderModule shader_module{};
+        VLKShaderModuleHandle shader_module;
         const auto result = VulkanCreationResult(label.c_str(), [&] {
-          return vkCreateShaderModule(device->GetDevice(), &create_info, nullptr, &shader_module);
+          return VLKCreateHandle(device->GetDevice(), create_info, shader_module);
         });
         if (result != VK_SUCCESS)
           throw std::runtime_error("vkCreateShaderModule failed for " + label +
@@ -315,7 +314,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        create_info.module = comp_module;
+        create_info.module = comp_module.get();
         create_info.pName = "cs_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -328,7 +327,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_VERTEX_BIT;
-        create_info.module = vert_module;
+        create_info.module = vert_module.get();
         create_info.pName = "vs_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -341,7 +340,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
-        create_info.module = tesc_module;
+        create_info.module = tesc_module.get();
         create_info.pName = "hs_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -354,7 +353,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-        create_info.module = tese_module;
+        create_info.module = tese_module.get();
         create_info.pName = "ds_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -367,7 +366,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_GEOMETRY_BIT;
-        create_info.module = geom_module;
+        create_info.module = geom_module.get();
         create_info.pName = "gs_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -380,7 +379,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        create_info.module = frag_module;
+        create_info.module = frag_module.get();
         create_info.pName = "ps_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -403,7 +402,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
-        create_info.module = rgen_module;
+        create_info.module = rgen_module.get();
         create_info.pName = "rgen";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -425,7 +424,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_INTERSECTION_BIT_KHR;
-        create_info.module = isec_module;
+        create_info.module = isec_module.get();
         create_info.pName = "isec";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -447,7 +446,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_MISS_BIT_KHR;
-        create_info.module = miss_module;
+        create_info.module = miss_module.get();
         create_info.pName = "miss";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -469,7 +468,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
-        create_info.module = chit_module;
+        create_info.module = chit_module.get();
         create_info.pName = "chit";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -491,7 +490,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_ANY_HIT_BIT_KHR;
-        create_info.module = ahit_module;
+        create_info.module = ahit_module.get();
         create_info.pName = "ahit";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -513,7 +512,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_CALLABLE_BIT_KHR;
-        create_info.module = call_module;
+        create_info.module = call_module.get();
         create_info.pName = "call";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -526,7 +525,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_TASK_BIT_EXT;
-        create_info.module = task_module;
+        create_info.module = task_module.get();
         create_info.pName = "as_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -539,7 +538,7 @@ namespace RayGene3D
         auto create_info = VkPipelineShaderStageCreateInfo{};
         create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         create_info.stage = VK_SHADER_STAGE_MESH_BIT_EXT;
-        create_info.module = mesh_module;
+        create_info.module = mesh_module.get();
         create_info.pName = "mesh_main";
         create_info.pSpecializationInfo = nullptr;
         stages.push_back(create_info);
@@ -927,102 +926,6 @@ namespace RayGene3D
     }
   }
 
-  void VLKConfig::Discard()
-  {
-    if (discarded) return;
-    discarded = true;
-    for (const auto& batch : batches) batch->Discard();
-    batches.clear();
-
-    auto pass = reinterpret_cast<VLKPass*>(&this->GetPass());
-    auto device = reinterpret_cast<VLKDevice*>(&pass->GetDevice());
-
-    stages.clear();
-    
-    if (vert_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), vert_module, nullptr);
-      vert_module = nullptr;
-    }
-
-    if (tesc_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), tesc_module, nullptr);
-      tesc_module = nullptr;
-    }
-
-    if (tese_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), tese_module, nullptr);
-      tese_module = nullptr;
-    }
-
-    if (geom_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), geom_module, nullptr);
-      geom_module = nullptr;
-    }
-
-    if (frag_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), frag_module, nullptr);
-      frag_module = nullptr;
-    }
-
-    if (comp_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), comp_module, nullptr);
-      comp_module = nullptr;
-    }
-
-    //RTX shaders
-    if (isec_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), isec_module, nullptr);
-      isec_module = nullptr;
-    }
-    if (call_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), call_module, nullptr);
-      call_module = nullptr;
-    }
-    if (rgen_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), rgen_module, nullptr);
-      rgen_module = nullptr;
-    }
-
-    if (chit_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), chit_module, nullptr);
-      chit_module = nullptr;
-    }
-
-    if (ahit_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), ahit_module, nullptr);
-      ahit_module = nullptr;
-    }
-
-    if (miss_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), miss_module, nullptr);
-      miss_module = nullptr;
-    }
-
-    if (task_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), task_module, nullptr);
-      task_module = nullptr;
-    }
-    
-    if (mesh_module)
-    {
-      vkDestroyShaderModule(device->GetDevice(), mesh_module, nullptr);
-      mesh_module = nullptr;
-    }
-  }
-
   VLKConfig::VLKConfig(const std::string& name,
     Pass& pass,
     const std::string& source,
@@ -1034,7 +937,7 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, source, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    InitializeVulkanObject(*this);
+    CompileShaders();
   }
 
   VLKConfig::VLKConfig(const std::string& name,
@@ -1049,11 +952,11 @@ namespace RayGene3D
     const Config::OMState& om_state)
     : Config(name, pass, path, file, compilation, defines, ia_state, rc_state, ds_state, om_state)
   {
-    InitializeVulkanObject(*this);
+    CompileShaders();
   }
 
   VLKConfig::~VLKConfig()
   {
-    VLKConfig::Discard();
+    batches.clear();
   }
 }

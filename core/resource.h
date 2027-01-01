@@ -28,13 +28,14 @@ THE SOFTWARE.
 
 
 #pragma once
+#include <source_location>
 #include "view.h"
 
 namespace RayGene3D
 {
   class Device;
 
-  class Resource : public Usable, public std::enable_shared_from_this<Resource>
+  class Resource : public Usable
   {
   protected:
     Device& device;
@@ -77,7 +78,7 @@ namespace RayGene3D
     Hint hint{ HINT_UNKNOWN };
 
   protected:
-    std::list<std::shared_ptr<View>> views;
+    std::list<std::unique_ptr<View>> views;
 
   protected:
     std::pair<const uint8_t*, size_t> interop;
@@ -161,41 +162,78 @@ namespace RayGene3D
     virtual void Retrieve() = 0;
     //virtual void Retrieve(Range layers_or_stride, Range levels_or_length = { 0u, size_t(-1) },
     // uint32_t offset_x, uint32_t offset_y, uint32_t offset_z, uint32_t count_x, uint32_t count_y, uint32_t count_z) = 0;
-    virtual void Blit(const std::shared_ptr<Resource>& resource) = 0;
+    virtual void Blit(Resource& resource) = 0;
     //virtual void Blit(const std::shared_ptr<Resource>& resource, Range layers_or_stride, Range levels_or_length = { 0u, size_t(-1) }, 
     // uint32_t offset_x, uint32_t offset_y, uint32_t offset_z, uint32_t count_x, uint32_t count_y, uint32_t count_z) = 0;
 
-    virtual void* Map() = 0;
-    //virtual void* Map(void** data, uint32_t offset, uint32_t count) = 0;
-    virtual void Unmap() = 0;
+    // Keep the guard within the device lifetime. Only one mapping may be active.
+    class Mapping
+    {
+      friend class Resource;
+      Resource* resource;
+      void* address;
+      Mapping(Resource& owner, void* data) noexcept;
+      void Reset() noexcept;
+
+    public:
+      Mapping(const Mapping&) = delete;
+      Mapping& operator=(const Mapping&) = delete;
+      Mapping(Mapping&& other) noexcept;
+      Mapping& operator=(Mapping&& other) noexcept;
+      ~Mapping() { Reset(); }
+
+      template<typename T = void>
+      T* data() const & noexcept { return static_cast<T*>(address); }
+      template<typename T = void>
+      T* data() const && = delete;
+    };
+
+    [[nodiscard]] Mapping Map();
+    bool InUse() const noexcept;
+
+  protected:
+    void EndMapping() noexcept;
+    template<class NativeView>
+    View& GetOrCreateView(const std::string& name, Usage usage, Range levels, Range layers, View::Bind bind)
+    {
+      for (const auto& view : views)
+      {
+        if (view->GetName() == name && view->GetUsage() == usage && view->GetBind() == bind &&
+            view->GetLevelsOrLength().offset == levels.offset && view->GetLevelsOrLength().length == levels.length &&
+            view->GetLayersOrStride().offset == layers.offset && view->GetLayersOrStride().length == layers.length)
+          return *view;
+      }
+      return *views.emplace_back(std::make_unique<NativeView>(name, *this, usage, levels, layers, bind));
+    }
+
+  private:
+    friend class Device;
+    // Queries stay silent. Release requests supply a caller for the first blocker.
+    bool CheckInUse(const std::source_location* caller) const noexcept;
+    Mapping* mapping{};
+    virtual void* MapNative() = 0;
+    virtual void UnmapNative() noexcept = 0;
 
   //public:
-  //  std::list<std::shared_ptr<View>>& AccessViews() { return views; }
+  //  std::list<std::unique_ptr<View>>& AccessViews() { return views; }
 
   public:
-    virtual const std::shared_ptr<View>& CreateView(const std::string& name,
+    virtual View& CreateView(const std::string& name,
       Usage usage, 
       const Range& levels_or_length = Range{ 0, size_t(-1) },
       const Range& layers_or_stride = Range{ 0, size_t(-1) },
       View::Bind bind = View::BIND_UNKNOWN
     ) = 0;
-    //void VisitView(std::function<bool(const std::shared_ptr<View>&)> visitor)
-    //{ 
-    //  for (const auto& view : views) if (visitor(view)) return;
-    //}
-    void DestroyView(const std::shared_ptr<View>& view)
-    { 
-      if(view) views.remove(view);
-    };
+    View& ObtainView(const std::string& name) const;
+    bool DestroyView(View& view,
+      std::source_location caller = std::source_location::current()) noexcept;
 
   //public:
   //  void SetInterop(std::pair<const uint8_t*, size_t> interop) { this->interop = interop; }
   //  std::pair<const uint8_t*, size_t> GetInterop() const { return interop; }
 
   public:
-    void Initialize() override = 0;
     void Use() override = 0;
-    void Discard() override = 0;
 
   public:
     //template<typename T> Resource(const std::string& name,
@@ -225,7 +263,4 @@ namespace RayGene3D
     virtual ~Resource();
   };
 
-  typedef std::shared_ptr<Resource> SPtrResource;
-  typedef std::weak_ptr<Resource> WPtrResource;
-  typedef std::unique_ptr<Resource> UPtrResource;
 }

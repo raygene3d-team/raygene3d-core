@@ -133,11 +133,6 @@ namespace RayGene3D
       : DXGI_FORMAT_UNKNOWN;
   }
 
-  void D12Pass::Initialize()
-  {
-    auto device = reinterpret_cast<D12Device*>(&this->GetDevice());
-  }
-
   void D12Pass::Use()
   {
     if (!enabled) return;
@@ -302,20 +297,6 @@ namespace RayGene3D
     //device->GetCommandList()->ClearState();
   }
 
-  void D12Pass::Discard()
-  {
-    //if (context)
-    //{
-    //  context->Release();
-    //  context = nullptr;
-    //}
-
-    //if (command_list)
-    //{
-    //  command_list->Release();
-    //  command_list = nullptr;
-    //}
-  }
 
   D12Pass::D12Pass(const std::string& name,
     Device& device,
@@ -327,11 +308,7 @@ namespace RayGene3D
     const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments)
     : Pass(name, device, type, size_x, size_y, layers, rt_attachments, ds_attachments)
   {
-    D12Pass::Initialize();
   }
 
-  D12Pass::~D12Pass()
-  {
-    D12Pass::Discard();
-  }
+  D12Pass::~D12Pass() = default;
 }

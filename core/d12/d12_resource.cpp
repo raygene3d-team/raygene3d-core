@@ -30,20 +30,15 @@ THE SOFTWARE.
 #pragma once
 #include "d12_resource.h"
 #include "d12_device.h"
+#include <wrl/client.h>
 
 #pragma comment (lib, "dxgi.lib")
 #pragma comment (lib, "d3d12.lib")
 
 namespace RayGene3D
 {
-  void D12Resource::Initialize()
+  void D12Resource::CreateStorage()
   {
-    if (resource)
-    {
-      BLAST_DEBUG("Initializing existing Resource: %s", name.c_str());
-      return;
-    }
-
     auto device = reinterpret_cast<D12Device*>(&this->GetDevice());
 
     const auto get_state = [this]()
@@ -252,7 +247,7 @@ namespace RayGene3D
       &desc, 
       D3D12_RESOURCE_STATE_COMMON, 
       clear_apply ? &clear_value : nullptr,
-      IID_PPV_ARGS(&resource)));
+      IID_PPV_ARGS(resource.GetAddressOf())));
 
     wchar_t w_name[256];
     mbstowcs(w_name, name.c_str(), 256);
@@ -338,14 +333,10 @@ namespace RayGene3D
         const auto staging_size = device->GetStagingSize();
         const auto staging_buffer = device->GetStagingBuffer();
 
-        ID3D12GraphicsCommandList* command_list = nullptr;
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list;
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-          device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(&command_list)));
+          device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(command_list.GetAddressOf())));
 
-        size_t fence_value = 0;
-        ID3D12Fence* fence = nullptr;
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateFence(fence_value, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
-        HANDLE fence_event = CreateEvent(nullptr, false, false, nullptr);
 
         for (auto i = 0u; i < (interop_size + staging_size - 1) / staging_size; ++i)
         {
@@ -357,19 +348,11 @@ namespace RayGene3D
           memcpy(mapped, data, size);
           staging_buffer->Unmap(0, nullptr);
 
-          command_list->CopyBufferRegion(resource, i * staging_size, staging_buffer, 0, size);
+          command_list->CopyBufferRegion(resource.Get(), i * staging_size, staging_buffer, 0, size);
 
           BLAST_ASSERT(S_OK == command_list->Close());
-          device->GetCommandQueue()->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
-
-          ++fence_value;
-          BLAST_ASSERT(S_OK == device->GetCommandQueue()->Signal(fence, fence_value));
-          BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event));
-          WaitForSingleObject(fence_event, INFINITE);
+          device->SubmitAndWait(command_list.Get());
         }
-        command_list->Release();
-        fence->Release();
-        CloseHandle(fence_event);
       }
       break;
       case TYPE_TEX1D:
@@ -394,15 +377,11 @@ namespace RayGene3D
         //size_t lenghts[subres_limit] = {};
         //device->GetDevice()->GetCopyableFootprints(&desc, 0, 1, 0, layouts, counts, strides, lenghts);
 
-        ID3D12GraphicsCommandList* command_list = nullptr;
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list;
         BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-          device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(&command_list)));
+          device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(command_list.GetAddressOf())));
         BLAST_ASSERT(S_OK == command_list->Close());
 
-        size_t fence_value = 0;
-        ID3D12Fence* fence = nullptr;
-        BLAST_ASSERT(S_OK == device->GetDevice()->CreateFence(fence_value, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
-        HANDLE fence_event = CreateEvent(nullptr, false, false, nullptr);
 
         {
           BLAST_ASSERT(S_OK == command_list->Reset(device->GetCommandAllocator(), nullptr));
@@ -410,19 +389,14 @@ namespace RayGene3D
           D3D12_RESOURCE_BARRIER barrier{};
           barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
           barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-          barrier.Transition.pResource = resource;
+          barrier.Transition.pResource = resource.Get();
           barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
           barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
           barrier.Transition.Subresource = 0;
           command_list->ResourceBarrier(1, &barrier);
 
           BLAST_ASSERT(S_OK == command_list->Close());
-          device->GetCommandQueue()->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
-
-          ++fence_value;
-          BLAST_ASSERT(S_OK == device->GetCommandQueue()->Signal(fence, fence_value));
-          BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event));
-          WaitForSingleObject(fence_event, INFINITE);
+          device->SubmitAndWait(command_list.Get());
         }
 
         auto offset = 0ull;
@@ -460,18 +434,13 @@ namespace RayGene3D
             BLAST_ASSERT(S_OK == command_list->Reset(device->GetCommandAllocator(), nullptr));
 
             D3D12_TEXTURE_COPY_LOCATION dst{};
-            dst.pResource = resource;
+            dst.pResource = resource.Get();
             dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
             dst.SubresourceIndex = i * levels_or_length + j;
             command_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
 
             BLAST_ASSERT(S_OK == command_list->Close());
-            device->GetCommandQueue()->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
-
-            ++fence_value;
-            BLAST_ASSERT(S_OK == device->GetCommandQueue()->Signal(fence, fence_value));
-            BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event));
-            WaitForSingleObject(fence_event, INFINITE);
+            device->SubmitAndWait(command_list.Get());
           }
         }
 
@@ -481,50 +450,24 @@ namespace RayGene3D
           D3D12_RESOURCE_BARRIER barrier{};
           barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
           barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-          barrier.Transition.pResource = resource;
+          barrier.Transition.pResource = resource.Get();
           barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
           barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
           barrier.Transition.Subresource = 0;
           command_list->ResourceBarrier(1, &barrier);
 
           BLAST_ASSERT(S_OK == command_list->Close());
-          device->GetCommandQueue()->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
-
-          ++fence_value;
-          BLAST_ASSERT(S_OK == device->GetCommandQueue()->Signal(fence, fence_value));
-          BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event));
-          WaitForSingleObject(fence_event, INFINITE);
+          device->SubmitAndWait(command_list.Get());
         }
 
-        command_list->Release();
-        fence->Release();
-        CloseHandle(fence_event);
       }
       break;
       }
-    }
-    for (auto& view : views)
-    {
-      view->Initialize();
     }
   }
 
   void D12Resource::Use()
   {
-  }
-
-  void D12Resource::Discard()
-  {
-    for (auto& view : views)
-    {
-      view->Discard();
-    }
-
-    if (resource)
-    {
-      resource->Release();
-      resource = nullptr;
-    }
   }
 
 
@@ -634,39 +577,26 @@ namespace RayGene3D
     //temp_resource->Release();
   }
 
-  void D12Resource::Blit(const std::shared_ptr<Resource>& resource)
+  void D12Resource::Blit(Resource& resource)
   {
     D12Device* device = reinterpret_cast<D12Device*>(&this->GetDevice());
 
-    if (resource)
     {
-      ID3D12GraphicsCommandList* command_list = nullptr;
+      Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list;
       BLAST_ASSERT(S_OK == device->GetDevice()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-        device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(&command_list)));
+        device->GetCommandAllocator(), nullptr, IID_PPV_ARGS(command_list.GetAddressOf())));
 
-      size_t fence_value = 0;
-      ID3D12Fence* fence = nullptr;
-      BLAST_ASSERT(S_OK == device->GetDevice()->CreateFence(fence_value, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
-      HANDLE fence_event = CreateEvent(nullptr, false, false, nullptr);
       
-      command_list->CopyResource(this->resource, reinterpret_cast<D12Resource*>(resource.get())->resource);
+      command_list->CopyResource(this->resource.Get(), static_cast<D12Resource*>(&resource)->GetResource());
 
       BLAST_ASSERT(S_OK == command_list->Close());
-      device->GetCommandQueue()->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList**>(&command_list));
+      device->SubmitAndWait(command_list.Get());
 
-      ++fence_value;
-      BLAST_ASSERT(S_OK == device->GetCommandQueue()->Signal(fence, fence_value));
-      BLAST_ASSERT(S_OK == fence->SetEventOnCompletion(fence_value, fence_event));
-      WaitForSingleObject(fence_event, INFINITE);
-
-      command_list->Release();
-      fence->Release();
-      CloseHandle(fence_event);
     }   
   }
 
 
-  void* D12Resource::Map()
+  void* D12Resource::MapNative()
   {
     D12Device* device = reinterpret_cast<D12Device*>(&this->GetDevice());
 
@@ -681,7 +611,7 @@ namespace RayGene3D
     return mapped;
   }
 
-  void D12Resource::Unmap()
+  void D12Resource::UnmapNative() noexcept
   {
     D12Device* device = reinterpret_cast<D12Device*>(&this->GetDevice());
 
@@ -700,7 +630,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D12Resource::Initialize();
+    CreateStorage();
   }
 
   D12Resource::D12Resource(const std::string& name,
@@ -710,7 +640,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D12Resource::Initialize();
+    CreateStorage();
   }
 
   D12Resource::D12Resource(const std::string& name,
@@ -720,7 +650,7 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D12Resource::Initialize();
+    CreateStorage();
   }
 
   D12Resource::D12Resource(const std::string& name,
@@ -730,11 +660,12 @@ namespace RayGene3D
     std::pair<const uint8_t*, size_t> interop)
     : Resource(name, device, desc, hint, interop)
   {
-    D12Resource::Initialize();
+    CreateStorage();
   }
 
   D12Resource::~D12Resource()
   {
-    D12Resource::Discard();
+    EndMapping();
+    views.clear();
   }
 }

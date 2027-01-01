@@ -322,27 +322,27 @@ namespace RayGene3D
     OMState om_state;
 
   protected:
-    std::list<std::shared_ptr<Batch>> batches;
+    std::list<std::unique_ptr<Batch>> batches;
 
   public:
     Pass& GetPass() { return pass; }
     const Pass& GetPass() const { return pass; }
 
   public:
-    virtual const std::shared_ptr<Batch>& CreateBatch(const std::string& name,
+    virtual Batch& CreateBatch(const std::string& name,
       const std::pair<const Batch::Entity*, size_t>& entities,
       const std::pair<const Batch::Sampler*, size_t>& samplers = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views = {},
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views = {}
+      const std::pair<const ViewBinding*, size_t>& ub_views = {},
+      const std::pair<const ViewBinding*, size_t>& sb_views = {},
+      const std::pair<const ViewBinding*, size_t>& ri_views = {},
+      const std::pair<const ViewBinding*, size_t>& wi_views = {},
+      const std::pair<const ViewBinding*, size_t>& rb_views = {},
+      const std::pair<const ViewBinding*, size_t>& wb_views = {}
     ) = 0;
     //void VisitBatch(std::function<void(const std::shared_ptr<Batch>&)> visitor) { for (const auto& batch : batches) visitor(batch); }
-    void DestroyBatch(const std::shared_ptr<Batch>& batch) 
+    void DestroyBatch(Batch& batch)
     {
-      if(batch) batches.remove(batch);
+      std::erase_if(batches, [target = &batch](const auto& item) { return item.get() == target; });
     }
   
   public:
@@ -352,9 +352,7 @@ namespace RayGene3D
     const OMState& GetOMState() const { return om_state; }
 
   public:
-    void Initialize() override = 0;
     void Use() override = 0;
-    void Discard() override = 0;
 
   public:
     Config(const std::string& name,
@@ -378,7 +376,4 @@ namespace RayGene3D
     virtual ~Config();
   };
 
-  typedef std::shared_ptr<Config> SPtrConfig;
-  typedef std::weak_ptr<Config> WPtrConfig;
-  typedef std::unique_ptr<Config> UPtrConfig;
 }

@@ -36,9 +36,6 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void D11Pass::Initialize()
-  {
-  }
 
   void D11Pass::Use()
   {
@@ -114,20 +111,6 @@ namespace RayGene3D
     device->GetContext()->ClearState();
   }
 
-  void D11Pass::Discard()
-  {
-    //if (context)
-    //{
-    //  context->Release();
-    //  context = nullptr;
-    //}
-
-    //if (command_list)
-    //{
-    //  command_list->Release();
-    //  command_list = nullptr;
-    //}
-  }
 
   D11Pass::D11Pass(const std::string& name,
     Device& device,
@@ -139,11 +122,7 @@ namespace RayGene3D
     const std::pair<const Pass::DSAttachment*, size_t>& ds_attachments)
     : Pass(name, device, type, size_x, size_y, layers, rt_attachments, ds_attachments)
   {
-    D11Pass::Initialize();
   }
 
-  D11Pass::~D11Pass()
-  {
-    D11Pass::Discard();
-  }
+  D11Pass::~D11Pass() = default;
 }

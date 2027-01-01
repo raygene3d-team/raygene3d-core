@@ -34,41 +34,45 @@ THE SOFTWARE.
 #include <dxgi.h>
 #include <d3d12.h>
 
+#include <wrl/client.h>
+
 namespace RayGene3D
 {
   class D12Resource : public Resource
   {
   protected:
-    ID3D12Resource* resource{ nullptr };
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
     D3D12_GPU_VIRTUAL_ADDRESS address{ 0 };  
 
   public:
     void Commit() override;
     void Retrieve() override;
-    void Blit(const std::shared_ptr<Resource>& resource) override;
+    void Blit(Resource& resource) override;
 
-    void* Map() override;
-    void Unmap() override;
+  private:
+    void* MapNative() override;
+    void UnmapNative() noexcept override;
 
   public:
-    ID3D12Resource* GetResource() const { return resource; }
+    ID3D12Resource* GetResource() const { return resource.Get(); }
     D3D12_GPU_VIRTUAL_ADDRESS GetAddress() const { return address; }
 
 
   public:
-    const std::shared_ptr<View>& CreateView(const std::string& name,
+    View& CreateView(const std::string& name,
       Usage usage, 
       const Range& levels_or_length = Range{ 0u, size_t(-1) },
       const Range& layers_or_stride = Range{ 0u, size_t(-1) },
       View::Bind bind = View::BIND_UNKNOWN) override
     {
-      return views.emplace_back(new D12View(name, *this, usage, levels_or_length, layers_or_stride, bind));
+      return GetOrCreateView<D12View>(name, usage, levels_or_length, layers_or_stride, bind);
     }
 
+  private:
+    void CreateStorage();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     D12Resource(const std::string& name,

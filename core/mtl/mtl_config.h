@@ -62,24 +62,25 @@ namespace RayGene3D
     id GetPipeline() const { return pipeline; }
 
   public:
-    const std::shared_ptr<Batch>& CreateBatch(const std::string& name,
+    Batch& CreateBatch(const std::string& name,
       const std::pair<const Batch::Entity*, size_t>& entities,
       const std::pair<const Batch::Sampler*, size_t>& samplers,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-      const std::pair<const std::shared_ptr<View>*, size_t>& wb_views
+      const std::pair<const ViewBinding*, size_t>& ub_views,
+      const std::pair<const ViewBinding*, size_t>& sb_views,
+      const std::pair<const ViewBinding*, size_t>& ri_views,
+      const std::pair<const ViewBinding*, size_t>& wi_views,
+      const std::pair<const ViewBinding*, size_t>& rb_views,
+      const std::pair<const ViewBinding*, size_t>& wb_views
     ) override
     {
-      return batches.emplace_back(new MTLBatch(name, *this, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views));
+      return *batches.emplace_back(std::make_unique<MTLBatch>(name, *this, entities, samplers, ub_views, sb_views, ri_views, wi_views, rb_views, wb_views));
     }
 
+  private:
+    void CompileShaders();
+
   public:
-    void Initialize() override;
     void Use() override;
-    void Discard() override;
 
   public:
     MTLConfig(const std::string& name,

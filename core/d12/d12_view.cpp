@@ -37,7 +37,7 @@ THE SOFTWARE.
 
 namespace RayGene3D
 {
-  void D12View::Initialize()
+  void D12View::CreateNativeView()
   {
     auto resource = reinterpret_cast<D12Resource*>(&this->GetResource());
     auto device = reinterpret_cast<D12Device*>(&resource->GetDevice());
@@ -228,7 +228,8 @@ namespace RayGene3D
       srv_desc.Format = srv_desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : srv_desc.Format;
       srv_desc.Format = srv_desc.Format == DXGI_FORMAT_D16_UNORM ? DXGI_FORMAT_R16_UNORM : srv_desc.Format;
 
-      slot = device->ObtainGeneralSlot(); const auto handle = device->GetGeneralHandle(slot);
+      device->ObtainGeneralSlot(slot);
+      const auto handle = device->GetGeneralHandle(slot.GetIndex());
       device->GetDevice()->CreateShaderResourceView(resource->GetResource(), &srv_desc, handle.cpu);
       break;
     }
@@ -300,7 +301,8 @@ namespace RayGene3D
       rtv_desc.Format = rtv_desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : rtv_desc.Format;
       rtv_desc.Format = rtv_desc.Format == DXGI_FORMAT_D16_UNORM ? DXGI_FORMAT_R16_UNORM : rtv_desc.Format;
 
-      slot = device->ObtainRTSlot(); const auto handle = device->GetRTHandle(slot);
+      device->ObtainRTSlot(slot);
+      const auto handle = device->GetRTHandle(slot.GetIndex());
       device->GetDevice()->CreateRenderTargetView(resource->GetResource(), &rtv_desc, handle.cpu);
       break;
     }
@@ -357,7 +359,8 @@ namespace RayGene3D
       dsv_desc.Format = dsv_desc.Format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ? DXGI_FORMAT_D24_UNORM_S8_UINT : dsv_desc.Format;
       dsv_desc.Format = dsv_desc.Format == DXGI_FORMAT_R16_UNORM ? DXGI_FORMAT_D16_UNORM : dsv_desc.Format;
 
-      slot = device->ObtainDSSlot(); const auto handle = device->GetDSHandle(slot);
+      device->ObtainDSSlot(slot);
+      const auto handle = device->GetDSHandle(slot.GetIndex());
       device->GetDevice()->CreateDepthStencilView(resource->GetResource(), &dsv_desc, handle.cpu);
       break;
     }
@@ -425,7 +428,8 @@ namespace RayGene3D
         break;
       }
       }
-      slot = device->ObtainGeneralSlot(); const auto handle = device->GetGeneralHandle(slot);
+      device->ObtainGeneralSlot(slot);
+      const auto handle = device->GetGeneralHandle(slot.GetIndex());
       device->GetDevice()->CreateUnorderedAccessView(resource->GetResource(), nullptr, &uav_desc, handle.cpu);
       break;
     }
@@ -439,20 +443,6 @@ namespace RayGene3D
   {
   }
 
-  void D12View::Discard()
-  {
-    auto resource = reinterpret_cast<D12Resource*>(&this->GetResource());
-    auto device = reinterpret_cast<D12Device*>(&resource->GetDevice());
-
-    switch (usage)
-    {
-    case USAGE_SHADER_RESOURCE: device->DropGeneralSlot(slot); break;
-    case USAGE_UNORDERED_ACCESS: device->DropGeneralSlot(slot); break;
-    case USAGE_RENDER_TARGET: device->DropRTSlot(slot); break;
-    case USAGE_DEPTH_STENCIL: device->DropDSSlot(slot); break;
-    }
-  }
-
   D12View::D12View(const std::string& name,
     Resource& resource,
     Usage usage,
@@ -461,11 +451,8 @@ namespace RayGene3D
     View::Bind bind)
     : View(name, resource, usage, levels_or_length, layers_or_stride, bind)
   {
-    D12View::Initialize();
+    CreateNativeView();
   }
 
-  D12View::~D12View()
-  {
-    D12View::Discard();
-  }
+  D12View::~D12View() = default;
 }

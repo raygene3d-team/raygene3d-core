@@ -29,6 +29,8 @@ THE SOFTWARE.
 
 #include "batch.h"
 #include "resource.h"
+#include "pass.h"
+#include <stdexcept>
 
 namespace RayGene3D
 {
@@ -36,12 +38,12 @@ namespace RayGene3D
     Config& config,
     const std::pair<const Entity*, size_t>& entities,
     const std::pair<const Sampler*, size_t>& samplers,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ub_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& sb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& ri_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wi_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& rb_views,
-    const std::pair<const std::shared_ptr<View>*, size_t>& wb_views)
+    const std::pair<const ViewBinding*, size_t>& ub_views,
+    const std::pair<const ViewBinding*, size_t>& sb_views,
+    const std::pair<const ViewBinding*, size_t>& ri_views,
+    const std::pair<const ViewBinding*, size_t>& wi_views,
+    const std::pair<const ViewBinding*, size_t>& rb_views,
+    const std::pair<const ViewBinding*, size_t>& wb_views)
     : Usable(name)
     , config(config)
     , entities(entities.first, entities.first + entities.second)
@@ -53,16 +55,15 @@ namespace RayGene3D
     , rb_views(rb_views.first, rb_views.first + rb_views.second)
     , wb_views(wb_views.first, wb_views.first + wb_views.second)
   {
-    const auto retain = [this](const std::shared_ptr<View>& view) {
-      if (view) bound_resources.push_back(view->GetResource().shared_from_this());
-    };
-    ForEachBoundView(retain);
+    ForEachBoundView([&](ViewBinding view) {
+      if (view && &view->GetResource().GetDevice() != &config.GetPass().GetDevice())
+        throw std::invalid_argument("Batch view belongs to another device");
+    });
+    ForEachBoundView([](ViewBinding view) { if (view) ++view->bindings; });
   }
 
   Batch::~Batch()
   {
-    ForEachBoundView([](const std::shared_ptr<View>& view) {
-      if (view) view->GetResource().DestroyView(view);
-    });
+    ForEachBoundView([](ViewBinding view) { if (view) --view->bindings; });
   }
 }
